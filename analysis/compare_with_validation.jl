@@ -8,11 +8,13 @@
 #
 # Runs only the steps whose results are missing or out of date, each with its own script (which can also be run alone):
 #   1. the validation datasets' contents and profiles, if not there yet (analysis/validation_diagnostics.jl WOA23)
-#   2. GLORYS on the run's days: contents and profiles (of its daily or monthly means, validation.toml) and transports
-#      (analysis/validation_diagnostics.jl GLORYS --run)
-#   3. the run's contents and profiles, if missing or older than its output (analysis/ocean_diagnostics.jl)
-#   4. the figures (in figure_dir): plotting/ocean_content.jl, plotting/ts_profiles.jl, plotting/gateway_transports.jl,
-#      and analysis/tsubouchi_comparison.jl if the run overlaps Tsubouchi et al.'s Sep 2005 - Aug 2006
+#   2. GLORYS on the run's days: contents and profiles (of its daily or monthly means, validation.toml), sea ice (on the
+#      days of [sea_ice] every_days) and transports (analysis/validation_diagnostics.jl GLORYS --run)
+#   3. the run's contents and profiles, if missing or older than its output (analysis/ocean_diagnostics.jl), and its sea
+#      ice, with the NOAA/NSIDC CDR's on the same columns (analysis/sea_ice_diagnostics.jl)
+#   4. the figures (in figure_dir): plotting/ocean_content.jl, plotting/ts_profiles.jl, plotting/sea_ice.jl,
+#      plotting/gateway_transports.jl, and analysis/tsubouchi_comparison.jl if the run overlaps Tsubouchi et al.'s
+#      Sep 2005 - Aug 2006
 # With several runs, all four steps are done for each run (its own figures), and then the regional figures show them all
 # together (in a folder compare_<experiment>_<experiment>... in the figure folder). Needs no GPU. Each step is a separate Julia process, so a
 # step that fails leaves the results of the others.
@@ -36,7 +38,7 @@ if length(config_files) > 1
              $period_options`)
     end
     colors = command_line_option("colors")
-    for script in ("ocean_content.jl", "ts_profiles.jl")
+    for script in ("ocean_content.jl", "ts_profiles.jl", "sea_ice.jl")
         run(`$(Base.julia_cmd()) --project=$repo $(joinpath(repo, "plotting", script)) $config_files
              $(isnothing(colors) ? String[] : ["--colors", colors]) $(script == "ts_profiles.jl" ? period_options : String[])`)
     end
@@ -62,6 +64,7 @@ haskey(validation["datasets"], "WOA23") &&
 # 2. GLORYS on the run's days
 glorys_done = all(has(glorys_folder(), set, glorys_period_name(p))
                   for set in set_names, p in glorys_periods(run_days)) &&
+              all(isfile(period_file("GLORYS", "sea_ice", set, string(day))) for set in set_names, day in sea_ice_days(run_days)) &&
               all(isfile(joinpath(glorys_transport_dir(config), "$day.jld2")) for day in run_days)
 haskey(validation["datasets"], "GLORYS") && !glorys_done &&
     step("GLORYS on the run's days", "analysis/validation_diagnostics.jl", "GLORYS", "--run", config_file)
@@ -71,11 +74,16 @@ outdated(file) = !isfile(file) || mtime(file) < mtime(ocean_output_file)
 isfile(ocean_output_file) || error("No model output $ocean_output_file: run panarctic.jl $config_file first")
 any(outdated(file(set)) for set in set_names, file in (ocean_content_file, ts_profiles_file)) &&
     step("The run's contents and profiles", "analysis/ocean_diagnostics.jl", config_file)
+ice_outdated(file) = !isfile(file) || mtime(file) < mtime(sea_ice_output_file)
+isfile(sea_ice_output_file) && any(ice_outdated(sea_ice_file(set)) for set in set_names) &&
+    step("The run's sea ice", "analysis/sea_ice_diagnostics.jl", config_file)
 
 # 4. Figures
 figures_wanted || exit()
 step("Content figures", "plotting/ocean_content.jl", config_file)
 step("Profile figures", "plotting/ts_profiles.jl", config_file, period_options...)
+isfile(sea_ice_output_file) ? step("Sea-ice figures", "plotting/sea_ice.jl", config_file) :
+                              @info "No sea-ice output ($sea_ice_output_file): no sea-ice figures"
 isfile(transport_output_file) ? step("Gateway transports", "plotting/gateway_transports.jl", config_file) :
                                 @info "No online transports ($transport_output_file): no gateway figure"
 first(run_days) < Date(2006, 9, 1) && last(run_days) ≥ Date(2005, 9, 5) &&

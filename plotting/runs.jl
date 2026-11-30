@@ -62,7 +62,8 @@ end
 # settings against the runs'.
 function read_dataset(dataset, family, set; same_settings = d -> true)
     haskey(validation["datasets"], dataset) || return nothing
-    folder = dataset == "GLORYS" ? glorys_folder() : dataset   # GLORYS's daily or monthly means (validation.toml)
+    # GLORYS's contents and profiles from its daily or monthly means (validation.toml); its sea ice always daily
+    folder = dataset == "GLORYS" && family in ("ocean_content", "ts_profiles") ? glorys_folder() : dataset
     isfile(regions_file(folder, family, set)) || return nothing
     base = read_entries(regions_file(folder, family, set))
     same_settings(base) ||

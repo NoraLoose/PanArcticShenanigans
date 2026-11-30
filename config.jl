@@ -35,3 +35,6 @@ run_diagnostics_dir = isempty(get(paths, "diagnostics_dir", "")) ? output_dir :
 # by analysis/ocean_diagnostics.jl, for a region set (regions.jl)
 ocean_content_file(set) = joinpath(run_diagnostics_dir, "ocean_content_$(lowercase(set)).jld2")
 ts_profiles_file(set)   = joinpath(run_diagnostics_dir, "ts_profiles_$(lowercase(set)).jld2")
+# by analysis/sea_ice_diagnostics.jl: the run's sea ice, and its concentration against the NOAA/NSIDC CDR's
+sea_ice_file(set)       = joinpath(run_diagnostics_dir, "sea_ice_$(lowercase(set)).jld2")
+sea_ice_cdr_file(set)   = joinpath(run_diagnostics_dir, "sea_ice_cdr_$(lowercase(set)).jld2")

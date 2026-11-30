@@ -26,3 +26,14 @@ means = "daily"   # the contents and profiles from GLORYS's "daily" or "monthly"
 # World Ocean Atlas 2023 climatologies on their own 0.25° grid (validation/woa23.jl): each decade's code and the years it
 # stands for, through which its monthly climatology repeats every year in the plots.
 decades = { "8594" = [1985, 1994], "95A4" = [1995, 2004], "A5B4" = [2005, 2014], "B5C2" = [2015, 2022] }
+
+[sea_ice]
+# Sea-ice area, extent, volume, thickness and speed of each region (diagnostics/sea_ice.jl), for the runs and the datasets
+extent_threshold = 0.15   # extent: the area of the cells with more concentration than this; also the cells of the speeds
+every_days       = 5      # the days compared with GLORYS's sea ice and the NOAA/NSIDC CDR: every this many days (calendar
+                          # days counted from 2000-01-01, so that all runs share them); the runs' own statistics are daily
+
+[datasets.NOAA_CDR]
+# NOAA/NSIDC Climate Data Record of passive-microwave sea-ice concentration, version 4 (daily, 25 km; validation/noaa_cdr.jl),
+# 1987–present: concentration only (area, extent), compared with each run on the run's own columns where the observation is
+# valid (outside the pole hole and the coasts). Downloaded from NOAA NCEI into <validation_dir>/NOAA_CDR/raw.
