@@ -5,10 +5,11 @@
 #
 # <validation_dir>/<dataset>/raw                              downloads and copies of the dataset
 # <validation_dir>/<dataset>/<family>/<set>/regions.jld2      the dataset's regions of a region set, and the settings
-# <validation_dir>/<dataset>/<family>/<set>/<period>.jld2     its diagnostics over one period (a day, a decade, ...)
+# <validation_dir>/<dataset>/<family>/<set>/<period>.jld2     its diagnostics over one period (a day, a month, a decade...)
 # with <family> a family of diagnostics (diagnostics/): ocean_content, ts_profiles.
 
 using TOML
+using Dates: Dates, Date, DateTime, Day, Month, firstdayofmonth
 
 isdefined(Main, :paths) || include("paths.jl")   # paths, data_dir (already there if config.jl was included)
 
@@ -39,6 +40,20 @@ dataset_names = sort(collect(keys(validation["datasets"])))
 dataset_options(name) = haskey(validation["datasets"], name) ? validation["datasets"][name] :
                         error("No dataset $name in $validation_file: one of $(join(dataset_names, ", "))")
 
+# GLORYS's contents and profiles: from its daily means (the default) or its monthly means ([datasets.GLORYS] means),
+# each in a folder of its own, a file per day (1993-01-01.jld2) or per month (1993-01.jld2)
+function glorys_means()
+    means = get(get(validation["datasets"], "GLORYS", Dict()), "means", "daily")
+    means in ("daily", "monthly") ||
+        error("means of [datasets.GLORYS] in $validation_file: \"daily\" or \"monthly\", not $means")
+    return means
+end
+glorys_folder()        = glorys_means() == "monthly" ? "GLORYSMonthly" : "GLORYS"
+glorys_period_length() = glorys_means() == "monthly" ? Month(1) : Day(1)
+# The periods covering `days`, by their first day: the days themselves, or the months they are in
+glorys_periods(days)   = glorys_means() == "monthly" ? unique(firstdayofmonth.(Date.(days))) : Date.(days)
+glorys_period_name(p)  = glorys_means() == "monthly" ? Dates.format(p, "yyyy-mm") : string(Date(p))
+
 raw_dir(dataset) = mkpath(joinpath(validation_dir, dataset, "raw"))
 diagnostics_dir(dataset, family, set)       = mkpath(joinpath(validation_dir, dataset, family, lowercase(set)))
 regions_file(dataset, family, set)          = joinpath(diagnostics_dir(dataset, family, set), "regions.jld2")
@@ -54,7 +69,6 @@ period_files(dataset, family, set) =
 
 using SHA: sha1
 using JLD2: jldopen
-using Dates: Date
 
 # Raised when the way the transports are computed changes (2: each face counted once where two segments meet, #52), so
 # that GLORYS's transports computed before are not reused

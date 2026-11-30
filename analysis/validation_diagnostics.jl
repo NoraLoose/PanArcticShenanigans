@@ -12,7 +12,9 @@
 #   julia +1.13 --project=. analysis/validation_diagnostics.jl GLORYS --from 1993-01-01 --to 1993-03-01
 #
 # GLORYS: the days of a run (--run: its config's start_date to end_date), with the transports through its sections; or
-# the contents and profiles only, from --from up to, not including, --to.
+# the contents and profiles only, from --from up to, not including, --to. The contents and profiles are of GLORYS's
+# daily means, or of its monthly means of the months those days are in (validation.toml [datasets.GLORYS] means);
+# the transports always of its daily means.
 # Needs no GPU and no model run; downloads what is missing (validation/<dataset>.jl).
 
 include("../validation_config.jl")   # validation, validation_dir, the paths and settings

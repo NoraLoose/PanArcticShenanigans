@@ -9,7 +9,8 @@
 # Runs only the steps whose results are missing or out of date, each with its own script (which can also be run alone):
 #   1. the validation datasets' contents and profiles, if not there yet (analysis/validation_diagnostics.jl WOA23, TSAR,
 #      and UDASH for the run's years within validation.toml's)
-#   2. GLORYS on the run's days: contents, profiles and transports (analysis/validation_diagnostics.jl GLORYS --run)
+#   2. GLORYS on the run's days: contents and profiles (of its daily or monthly means, validation.toml) and transports
+#      (analysis/validation_diagnostics.jl GLORYS --run)
 #   3. the run's contents and profiles, if missing or older than its output (analysis/ocean_diagnostics.jl)
 #   4. the figures (in figure_dir): plotting/ocean_content.jl, plotting/ts_profiles.jl, plotting/gateway_transports.jl,
 #      and analysis/tsubouchi_comparison.jl if the run overlaps Tsubouchi et al.'s Sep 2005 - Aug 2006
@@ -70,7 +71,8 @@ udash_years = haskey(validation["datasets"], "UDASH") ?
     step("UDASH profiles of the run's years", "analysis/validation_diagnostics.jl", "UDASH", "--run", config_file)
 
 # 2. GLORYS on the run's days
-glorys_done = all(has("GLORYS", set, day) for set in set_names, day in run_days) &&
+glorys_done = all(has(glorys_folder(), set, glorys_period_name(p))
+                  for set in set_names, p in glorys_periods(run_days)) &&
               all(isfile(joinpath(glorys_transport_dir(config), "$day.jld2")) for day in run_days)
 haskey(validation["datasets"], "GLORYS") && !glorys_done &&
     step("GLORYS on the run's days", "analysis/validation_diagnostics.jl", "GLORYS", "--run", config_file)

@@ -62,22 +62,27 @@ end
 # settings against the runs'.
 function read_dataset(dataset, family, set; same_settings = d -> true)
     haskey(validation["datasets"], dataset) || return nothing
-    isfile(regions_file(dataset, family, set)) || return nothing
-    base = read_entries(regions_file(dataset, family, set))
+    folder = dataset == "GLORYS" ? glorys_folder() : dataset   # GLORYS's daily or monthly means (validation.toml)
+    isfile(regions_file(folder, family, set)) || return nothing
+    base = read_entries(regions_file(folder, family, set))
     same_settings(base) ||
-        @warn "$dataset's $family ($set) was computed with other settings than the runs': compute it again"
-    periods = [merge(base, read_entries(period_file(dataset, family, set, splitext(f)[1])))
-               for f in sort(period_files(dataset, family, set))]
+        @warn "$folder's $family ($set) was computed with other settings than the runs': compute it again"
+    periods = [merge(base, read_entries(period_file(folder, family, set, splitext(f)[1])))
+               for f in sort(period_files(folder, family, set))]
     return isempty(periods) ? nothing : periods
 end
 
-# Daily periods (GLORYS) within [first_day, last_day), joined along time: dates, levels and the fields `names`, time last
-function join_days(periods, first_day, last_day, names)
-    days = filter(p -> first_day ≤ DateTime(only(p.dates)) < last_day, periods)
-    isempty(days) && return nothing
-    along_time(name) = cat((getfield(p, name) for p in days)...; dims = ndims(getfield(first(days), name)))
-    level_depths = hasproperty(first(days), :level_depths) ? first(days).level_depths : nothing
-    return (; dates = [DateTime(only(p.dates)) for p in days], level_depths, (name => along_time(name) for name in names)...)
+# GLORYS's periods (days or months, glorys_period_length) that overlap [first_day, last_day), joined along time: their
+# first days (dates), the days of each within [first_day, last_day) (overlap), levels and the fields `names`, time last
+function join_glorys(periods, first_day, last_day, names)
+    span(p) = (start = DateTime(only(p.dates)); (start, start + glorys_period_length()))
+    overlap(p) = Dates.value(min(last(span(p)), last_day) - max(first(span(p)), first_day)) / 86400_000
+    kept = filter(p -> overlap(p) > 0, periods)
+    isempty(kept) && return nothing
+    along_time(name) = cat((getfield(p, name) for p in kept)...; dims = ndims(getfield(first(kept), name)))
+    level_depths = hasproperty(first(kept), :level_depths) ? first(kept).level_depths : nothing
+    return (; dates = [DateTime(only(p.dates)) for p in kept], overlap = overlap.(kept), level_depths,
+              (name => along_time(name) for name in names)...)
 end
 
 # Each run's span (its first average's start to its last one's end), and that of all runs
