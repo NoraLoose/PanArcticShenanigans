@@ -32,5 +32,5 @@ decades = { "8594" = [1985, 1994], "95A4" = [1995, 2004], "A5B4" = [2005, 2014],
 [datasets.UDASH]
 # Monthly mean profiles by region from UDASH (Behrendt et al., 2018), 1980–2015 (validation/udash.jl): profiles only,
 # averaged over profiles, with their counts; no contents. The yearly files are downloaded from PANGAEA into
-# <validation_dir>/UDASH/raw. The years to compute without --run (with it, the run's years):
+# <validation_dir>/UDASH/raw. The years to compute without --run (with it, the run's years within these):
 years = [1980, 2015]

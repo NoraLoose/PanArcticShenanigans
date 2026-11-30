@@ -7,7 +7,7 @@
 #
 #   julia +1.13 --project=. analysis/validation_diagnostics.jl WOA23
 #   julia +1.13 --project=. analysis/validation_diagnostics.jl TSAR
-#   julia +1.13 --project=. analysis/validation_diagnostics.jl UDASH [--run config.toml]   (all years, or the run's)
+#   julia +1.13 --project=. analysis/validation_diagnostics.jl UDASH [--run config.toml]   (all years, or the run's within them)
 #   julia +1.13 --project=. analysis/validation_diagnostics.jl GLORYS --run config.toml
 #   julia +1.13 --project=. analysis/validation_diagnostics.jl GLORYS --from 1993-01-01 --to 1993-03-01
 #
@@ -59,8 +59,10 @@ if dataset == "GLORYS"
 elseif dataset == "WOA23"
     woa23_ocean_diagnostics!(options["decades"]; settings, set_names)
 elseif dataset == "UDASH"
-    years = isnothing(run_config) ? (first(options["years"]):last(options["years"])) : unique(year.(glorys_days()))
-    udash_ts_profiles!(options, years; set_names)
+    udash_years = first(options["years"]):last(options["years"])   # validation.toml's, within UDASH's 1980–2015
+    years = isnothing(run_config) ? udash_years : filter(in(udash_years), unique(year.(glorys_days())))
+    isempty(years) ? @info("UDASH: none of the run's years in $(first(udash_years))–$(last(udash_years)), nothing to do") :
+                     udash_ts_profiles!(options, years; set_names)
 elseif dataset == "TSAR"
     tsar_ts_profiles!(options; set_names)
 else

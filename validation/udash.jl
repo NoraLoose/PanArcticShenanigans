@@ -51,14 +51,19 @@ function udash_file(year)
     return file
 end
 
-# Download `url` to `path` from a server that answers with an error page (HTTP 503) while it loads the file from tape:
-# ask again every `wait` seconds until the file comes
+# Download `url` to `path` from a server that answers with HTTP 503 while it loads the file from tape: ask again every
+# `wait` seconds until the file comes. Any other answer (a missing file, 404) is an error at once
 function download_from_tape(url, path; wait = 30, attempts = 120)
     for attempt in 1:attempts
         response = Downloads.request(url; output = path * ".part", throw = false)
-        if response isa Downloads.Response && response.status == 200
+        response isa Downloads.Response || (rm(path * ".part"; force = true); throw(response))
+        if response.status == 200
             mv(path * ".part", path; force = true)
             return path
+        end
+        if response.status != 503
+            rm(path * ".part"; force = true)
+            error("$url: HTTP $(response.status)")
         end
         attempt == 1 && @info "$(basename(url)) is being loaded from PANGAEA's tape; asking again every $wait s"
         sleep(wait)

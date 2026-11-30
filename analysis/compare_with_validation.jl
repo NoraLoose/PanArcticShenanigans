@@ -8,7 +8,7 @@
 #
 # Runs only the steps whose results are missing or out of date, each with its own script (which can also be run alone):
 #   1. the validation datasets' contents and profiles, if not there yet (analysis/validation_diagnostics.jl WOA23, TSAR,
-#      and UDASH for the run's years)
+#      and UDASH for the run's years within validation.toml's)
 #   2. GLORYS on the run's days: contents, profiles and transports (analysis/validation_diagnostics.jl GLORYS --run)
 #   3. the run's contents and profiles, if missing or older than its output (analysis/ocean_diagnostics.jl)
 #   4. the figures (in figure_dir): plotting/ocean_content.jl, plotting/ts_profiles.jl, plotting/gateway_transports.jl,
@@ -62,9 +62,11 @@ haskey(validation["datasets"], "WOA23") &&
 haskey(validation["datasets"], "TSAR") && "TSAR" in set_names && isempty(period_files("TSAR", "ts_profiles", "TSAR")) &&
     step("TSAR observed profiles", "analysis/validation_diagnostics.jl", "TSAR")
 
-# UDASH: the run's years
-run_years = unique(year.(run_days))
-haskey(validation["datasets"], "UDASH") && !all(has("UDASH", set, y; families = ("ts_profiles",)) for set in set_names, y in run_years) &&
+# UDASH: the run's years within validation.toml's (UDASH ends in 2015)
+udash_years = haskey(validation["datasets"], "UDASH") ?
+              filter(in(first(dataset_options("UDASH")["years"]):last(dataset_options("UDASH")["years"])),
+                     unique(year.(run_days))) : Int[]
+!isempty(udash_years) && !all(has("UDASH", set, y; families = ("ts_profiles",)) for set in set_names, y in udash_years) &&
     step("UDASH profiles of the run's years", "analysis/validation_diagnostics.jl", "UDASH", "--run", config_file)
 
 # 2. GLORYS on the run's days
