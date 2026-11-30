@@ -12,13 +12,13 @@ Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 
 [sources]
-# NumericalEarth.jl#938 (net_inflow) on top of #676 (nested_ocean_model), and Oceananigans.jl#6524 (NetInflow),
-# until they are merged and released.
+# NumericalEarth.jl#938 (net_inflow) on top of #676 (nested_ocean_model), until they are merged and released.
+# Oceananigans.jl main: #6524 (NetInflow) and #6538 (partial-cell bottom jets) are merged there but not yet released.
 NumericalEarth = {rev = "fjp/net-inflow", url = "https://github.com/NumericalEarth/NumericalEarth.jl"}
-Oceananigans = {rev = "fjp/net-inflow-target", url = "https://github.com/CliMA/Oceananigans.jl"}
+Oceananigans = {rev = "main", url = "https://github.com/CliMA/Oceananigans.jl"}
 
 [compat]
 ClimaSeaIce = "0.7"
 NumericalEarth = "0.9"
-Oceananigans = "0.117"
+Oceananigans = "0.117, 0.118"
 julia = "1.10"

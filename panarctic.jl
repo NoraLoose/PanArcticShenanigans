@@ -7,8 +7,10 @@ include("jra55_read_fix.jl")
 # The atmospheric pressure on the nested ocean ([atmosphere] pressure, off by default; see config.toml)
 get(config["atmosphere"], "pressure", false) && include("nested_pressure_fix.jl")
 
-# Mass-consistent momentum advection at partial bottom cells (Oceananigans.jl#6533), before the model is built
-get(config["grid"], "partial_cell_fix", false) && grid.immersed_boundary isa PartialCellBottom && include("partial_cell_fix.jl")
+# The bottom jets of partial cells (Oceananigans issue #6532) are fixed in Oceananigans itself since #6538 (on its main,
+# pinned in Project.toml); the run-time override of #6533 (partial_cell_fix.jl) is gone with it.
+haskey(config["grid"], "partial_cell_fix") &&
+    @warn "[grid] partial_cell_fix is ignored: the partial-cell fix is now in Oceananigans (#6538)"
 include("transports.jl")
 include("volume_control.jl")
 include("monitor.jl")
