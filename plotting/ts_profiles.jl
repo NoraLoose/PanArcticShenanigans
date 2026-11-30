@@ -3,7 +3,8 @@
 # region, for each region set of validation.toml, all averaged over one period. Writes to `figure_dir` (for several
 # runs, to a folder compare_<experiment>_<experiment>... in the figure folder), for each set (e.g. _pan, _tsar):
 #   temperature_profiles_<set>.png, salinity_profiles_<set>.png
-#       the mean over the period of each run's averages and of GLORYS's daily means, and of the WOA23 decades whose
+#       the mean over the period of each run's averages and of GLORYS's daily means (or monthly means, weighted by the
+#       period's days in each month, with means = "monthly" in validation.toml), and of the WOA23 decades whose
 #       years overlap the period: their monthly climatologies of the period's months, weighted by the period's days in
 #       each month
 # The period is --from up to, not including, --to (dates); by default all of the runs' days. A dataset without profiles
@@ -57,7 +58,7 @@ for set in region_set_names(validation)
     end
 
     glorys_periods = read_dataset("GLORYS", "ts_profiles", set)
-    glorys = isnothing(glorys_periods) ? nothing : join_days(glorys_periods, from, to, (:temperature, :salinity))
+    glorys = isnothing(glorys_periods) ? nothing : join_glorys(glorys_periods, from, to, (:temperature, :salinity))
     isnothing(glorys) && @warn "No GLORYS profiles ($set) in $period: analysis/validation_diagnostics.jl GLORYS --run <config>"
 
     # The WOA23 decades whose years overlap the period, with the period's months
@@ -80,8 +81,10 @@ for set in region_set_names(validation)
                 entry!("$(woa_label(d)), $month_label", LineElement(color = woa_colors[k], linewidth = 1.5))
             end
             if !isnothing(glorys)
-                lines!(ax, finite_mean(getfield(glorys, field))[:, r], glorys.level_depths; color = :black)
-                entry!("GLORYS", LineElement(color = :black))
+                # weighted by each day's or month's days within the period
+                lines!(ax, finite_mean(getfield(glorys, field), glorys.overlap)[:, r], glorys.level_depths;
+                       color = :black)
+                entry!(glorys_means() == "monthly" ? "GLORYS (monthly means)" : "GLORYS", LineElement(color = :black))
             end
             for (k, run) in enumerate(runs)
                 n = within(run)

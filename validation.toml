@@ -18,6 +18,9 @@ depth_bounds          = [100, 200, 300, 500, 700, 1000, 2000]   # content from t
 [datasets.GLORYS]
 # GLORYS12 daily means on its own 1/12° grid (validation/glorys.jl), for the days asked for (--run config.toml, or
 # --from and --to); each day is computed once and kept.
+means = "daily"   # the contents and profiles from GLORYS's "daily" or "monthly" means (GLORYSMonthly: ~30 times less to
+                  # download for long runs, each day being the whole 3D T and S north of 43°N), kept apart
+                  # (<validation_dir>/GLORYS or GLORYSMonthly); the transports are always daily
 
 [datasets.WOA23]
 # World Ocean Atlas 2023 climatologies on their own 0.25° grid (validation/woa23.jl): each decade's code and the years it

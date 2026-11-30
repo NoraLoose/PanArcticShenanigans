@@ -51,7 +51,7 @@ julia +1.13 --project=. analysis/tsubouchi_comparison.jl config.toml
 
 | Dataset | What | Period | Grid | Gives | Settings |
 |---|---|---|---|---|---|
-| GLORYS | Copernicus GLORYS12 reanalysis, daily means | 1993–present: the run's days | 1/12°, 50 levels | contents, profiles, transports | [validation.toml](../validation.toml) |
+| GLORYS | Copernicus GLORYS12 reanalysis, daily means (or monthly: `means` in validation.toml) | 1993–present: the run's days | 1/12°, 50 levels | contents, profiles, transports | [validation.toml](../validation.toml) |
 | WOA23 | NOAA World Ocean Atlas 2023, climatologies (Reagan et al., 2024) | 1985–94, 1995–2004, 2005–14, 2015–22 | 0.25°, 102 levels | contents, profiles | [validation.toml](../validation.toml) |
 | Tsubouchi2018 | mooring-based gateway transports (Tsubouchi et al., 2018) | Sep 2005 – Aug 2006, monthly | 4 gateways | transports | [references/](references) |
 
@@ -92,7 +92,8 @@ dataset's grid. `julia +1.13 --project=. plotting/regions.jl config.toml` draws 
   goes in `validation_dir` instead.
 - `<validation_dir>/<dataset>/raw/`: downloads and copies of the dataset.
 - `<validation_dir>/<dataset>/<family>/<set>/`: its diagnostics of one family (`ocean_content`, `ts_profiles`; see
-  `diagnostics/`), `regions.jld2` and one file per period (a day for GLORYS, a decade for WOA23), shared by all runs.
+  `diagnostics/`), `regions.jld2` and one file per period (a day for GLORYS, a month for GLORYSMonthly, a decade for
+  WOA23), shared by all runs.
   The contents are computed again when their settings change.
 - `<validation_dir>/GLORYS/transports/<key>/`: GLORYS's transports, a file per day, for one set of sections and reference
   values (described in its `sections.toml`).

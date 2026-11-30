@@ -5,7 +5,8 @@
 #   heat_content_<set>.png, freshwater_content_<set>.png, salt_content_<set>.png
 #       heat and salt content over the whole water column, or down to `content_depth`, and freshwater content down to
 #       the isohaline. Each run's averages are drawn at the middle of their windows, GLORYS's daily means at noon of
-#       their day (a black line), and each WOA23 decade's monthly climatology as a step over every month of the years it stands for
+#       their day (a black line; its monthly means, with means = "monthly" in validation.toml, as a step over each
+#       month), and each WOA23 decade's monthly climatology as a step over every month of the years it stands for
 #       (seasonal for the decades without monthly ones). The regions of the different grids differ slightly in volume
 #       (coasts, sea floor), so their contents differ by an offset as well.
 # A dataset without contents for the set, or for the runs' days, is left out (with a warning).
@@ -40,7 +41,7 @@ for set in region_set_names(validation)
     same_settings(d) = settings_of(d) == settings_of(run)
     glorys_periods = read_dataset("GLORYS", "ocean_content", set; same_settings)
     glorys = isnothing(glorys_periods) ? nothing :
-             join_days(glorys_periods, first_day, last_day, (:heat, :salt, :freshwater_isohaline))
+             join_glorys(glorys_periods, first_day, last_day, (:heat, :salt, :freshwater_isohaline))
     isnothing(glorys) && @warn "No GLORYS contents ($set) for the runs' days: analysis/validation_diagnostics.jl GLORYS --run <config>"
     woa = something(read_dataset("WOA23", "ocean_content", set; same_settings), [])
     isempty(woa) && @warn "No WOA23 contents ($set): analysis/validation_diagnostics.jl WOA23"
@@ -78,9 +79,14 @@ for set in region_set_names(validation)
                 lines!(ax, days(run.dates .+ run.window / 2), value(run)[r, :]; color = run_colors[k],
                        label = length(runs) == 1 ? "model" : run.experiment)
             end
-            isnothing(glorys) ||
+            if !isnothing(glorys) && glorys_means() == "monthly"   # a step over each month, within the runs' days
+                linesegments!(ax, [Point2f(days(t), v) for (d, v) in zip(glorys.dates, value(glorys)[r, :])
+                                   for t in (max(d, first_day), min(d + Month(1), last_day))];
+                              color = :black, linewidth = 2, label = "GLORYS (monthly)")
+            elseif !isnothing(glorys)
                 scatterlines!(ax, days(glorys.dates .+ Hour(12)), value(glorys)[r, :]; color = :black, markersize = 5,
                               label = "GLORYS")
+            end
             r == 1 && axislegend(ax; position = :lb, framevisible = false, merge = true, labelsize = 10)
         end
         Label(fig[0, :], "$title, $set regions: $label"; fontsize = 18)
