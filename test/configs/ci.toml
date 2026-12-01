@@ -1,0 +1,44 @@
+# The tests' main run (test/runtests.jl): config.toml on the CPU, on a ~100 km grid with 10 levels, for two days from
+# 5 September 2005 (inside Tsubouchi et al.'s year, and not 1 January, which exercises jra55_read_fix.jl), on the
+# synthetic data (test/synthetic_data.jl). GLORYS's sea floor, so that nothing needs GEBCO.
+
+architecture = "CPU"
+experiment   = "ci"
+
+[grid]
+spacing_km       = 100
+Nz               = 10
+depth            = 5000
+bathymetry       = "GLORYS"
+bottom           = "partial"
+partial_cell_fix = true
+
+[time]
+start_date = 2005-09-05
+end_date   = 2005-09-07
+dt_minutes = 20
+
+[atmosphere]
+jra55             = "multi_year"
+pressure          = false
+inverse_barometer = false
+
+[output]
+average_hours   = 12
+checkpoint_days = 1
+restart         = false
+monitor_hours   = 3
+
+[transports]
+online                = true
+reference_temperature = 0
+reference_salinity    = 34.8
+
+[boundaries]
+velocity_inflow_days      = 0.0417
+tracer_inflow_km          = 20
+relaxation_hours          = 6
+follow_glorys_volume      = true
+volume_relaxation_days    = 1
+follow_glorys_tendency    = false
+net_inflow_depth_exponent = 0.5

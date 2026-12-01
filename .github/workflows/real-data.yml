@@ -1,0 +1,42 @@
+# The model and its comparison with GLORYS on the real GLORYS (test/real_data.jl), weekly and by hand: catches changes
+# in Copernicus Marine's service and files, which the synthetic data of CI cannot. Needs the repository secrets
+# COPERNICUSMARINE_SERVICE_USERNAME and COPERNICUSMARINE_SERVICE_PASSWORD (a free Copernicus Marine account).
+name: Real data
+
+on:
+  schedule:
+    - cron: '0 3 * * 1'   # Mondays, 03:00 UTC
+  workflow_dispatch:
+
+jobs:
+  real-data:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      JULIA_NUM_THREADS: 4
+      PANARCTIC_TEST_DIR: ${{ github.workspace }}/test/work_real_data
+      COPERNICUSMARINE_SERVICE_USERNAME: ${{ secrets.COPERNICUSMARINE_SERVICE_USERNAME }}
+      COPERNICUSMARINE_SERVICE_PASSWORD: ${{ secrets.COPERNICUSMARINE_SERVICE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.13'
+      - uses: julia-actions/cache@v2
+      - name: Install packages
+        run: julia --project=. -e 'using Pkg; Pkg.instantiate(); Pkg.precompile()'
+      - name: GLORYS downloads   # restored from the last run, so only what is new is downloaded
+        uses: actions/cache@v4
+        with:
+          path: test/work_real_data/data
+          key: real-data-${{ hashFiles('test/configs/real_data.toml') }}-${{ github.run_id }}
+          restore-keys: real-data-${{ hashFiles('test/configs/real_data.toml') }}-
+      - name: Real-data test
+        run: julia --project=. test/real_data.jl
+      - name: Keep the figures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-data-figures
+          path: test/work_real_data/figures
+          if-no-files-found: ignore

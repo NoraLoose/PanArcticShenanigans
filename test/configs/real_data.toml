@@ -1,0 +1,44 @@
+# The real-data test (test/real_data.jl, .github/workflows/real-data.yml): ci.toml for one day on the real GLORYS
+# (downloaded from Copernicus Marine, at 1/12°, with its own sea floor), with synthetic JRA55, whose real files are
+# 1–2 GB per variable and year, too much for a GitHub runner.
+
+architecture = "CPU"
+experiment   = "real_data"
+
+[grid]
+spacing_km       = 100
+Nz               = 10
+depth            = 5000
+bathymetry       = "GLORYS"
+bottom           = "partial"
+partial_cell_fix = true
+
+[time]
+start_date = 2005-09-05
+end_date   = 2005-09-06
+dt_minutes = 20
+
+[atmosphere]
+jra55             = "multi_year"
+pressure          = false
+inverse_barometer = false
+
+[output]
+average_hours   = 12
+checkpoint_days = 1
+restart         = false
+monitor_hours   = 3
+
+[transports]
+online                = true
+reference_temperature = 0
+reference_salinity    = 34.8
+
+[boundaries]
+velocity_inflow_days      = 0.0417
+tracer_inflow_km          = 20
+relaxation_hours          = 6
+follow_glorys_volume      = true
+volume_relaxation_days    = 1
+follow_glorys_tendency    = false
+net_inflow_depth_exponent = 0.5
