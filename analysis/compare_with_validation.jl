@@ -8,11 +8,13 @@
 #
 # Runs only the steps whose results are missing or out of date, each with its own script (which can also be run alone):
 #   1. the validation datasets' contents and profiles, if not there yet (analysis/validation_diagnostics.jl WOA23)
-#   2. GLORYS on the run's days: contents and profiles (of its daily or monthly means, validation.toml) and transports
-#      (analysis/validation_diagnostics.jl GLORYS --run)
-#   3. the run's contents and profiles, if missing or older than its output (analysis/ocean_diagnostics.jl)
-#   4. the figures (in figure_dir): plotting/ocean_content.jl, plotting/ts_profiles.jl, plotting/gateway_transports.jl,
-#      and analysis/tsubouchi_comparison.jl if the run overlaps Tsubouchi et al.'s Sep 2005 - Aug 2006
+#   2. GLORYS on the run's days: contents and profiles (of its daily or monthly means, validation.toml), sea ice (on the
+#      days of [sea_ice] every_days) and transports (analysis/validation_diagnostics.jl GLORYS --run)
+#   3. the run's contents and profiles, if missing or older than its output (analysis/ocean_diagnostics.jl), and its sea
+#      ice, with the NOAA/NSIDC CDR's on the same columns (analysis/sea_ice_diagnostics.jl)
+#   4. the figures (in figure_dir): plotting/ocean_content.jl, plotting/ts_profiles.jl, plotting/sea_ice.jl,
+#      plotting/gateway_transports.jl, and analysis/tsubouchi_comparison.jl if the run overlaps Tsubouchi et al.'s
+#      Sep 2005 - Aug 2006
 # With several runs, all four steps are done for each run (its own figures), and then the regional figures show them all
 # together (in a folder compare_<experiment>_<experiment>... in the figure folder). Needs no GPU. Each step is a separate Julia process, so a
 # step that fails leaves the results of the others.
@@ -36,7 +38,15 @@ if length(config_files) > 1
              $period_options`)
     end
     colors = command_line_option("colors")
-    for script in ("ocean_content.jl", "ts_profiles.jl")
+    # The sea-ice figure only if every run has its sea ice (a run without sea ice would stop plotting/sea_ice.jl);
+    # each run's file as read_run (plotting/runs.jl) finds it
+    run_sea_ice_files = [joinpath(isempty(get(paths, "diagnostics_dir", "")) ? paths["output_dir"] : paths["diagnostics_dir"],
+                                  get(TOML.parsefile(file), "experiment", ""), "sea_ice_$(lowercase(set)).jld2")
+                         for file in config_files, set in region_set_names(validation)]
+    with_sea_ice = all(isfile, run_sea_ice_files)
+    with_sea_ice || @info "Not every run has its sea ice ($(join(filter(!isfile, run_sea_ice_files), ", "))): no combined sea-ice figure"
+    for script in ("ocean_content.jl", "ts_profiles.jl", "sea_ice.jl")
+        script == "sea_ice.jl" && !with_sea_ice && continue
         run(`$(Base.julia_cmd()) --project=$repo $(joinpath(repo, "plotting", script)) $config_files
              $(isnothing(colors) ? String[] : ["--colors", colors]) $(script == "ts_profiles.jl" ? period_options : String[])`)
     end
@@ -54,6 +64,12 @@ set_names = region_set_names(validation)
 run_days  = Date(config["time"]["start_date"]):Day(1):Date(DateTime(config["time"]["end_date"]) - Millisecond(1))
 has(dataset, set, period) = all(isfile(period_file(dataset, family, set, period)) for family in ("ocean_content", "ts_profiles"))
 
+# Sea ice: files computed with another extent threshold (validation.toml [sea_ice]) are out of date, the run's as well as
+# GLORYS's (whose day files are then deleted and computed again by save_dataset_regions)
+ice_extent_threshold = sea_ice_settings(validation).extent_threshold
+stored_extent_threshold(path) = isfile(path) ? jldopen(f -> haskey(f, "extent_threshold") ? f["extent_threshold"] : nothing, path) :
+                                               nothing
+
 # 1. Datasets that do not depend on the run
 haskey(validation["datasets"], "WOA23") &&
     !all(has("WOA23", set, decade) for set in set_names, decade in keys(dataset_options("WOA23")["decades"])) &&
@@ -62,6 +78,9 @@ haskey(validation["datasets"], "WOA23") &&
 # 2. GLORYS on the run's days
 glorys_done = all(has(glorys_folder(), set, glorys_period_name(p))
                   for set in set_names, p in glorys_periods(run_days)) &&
+              all(isfile(period_file("GLORYS", "sea_ice", set, string(day))) for set in set_names, day in sea_ice_days(run_days)) &&
+              (isempty(sea_ice_days(run_days)) ||
+               all(stored_extent_threshold(regions_file("GLORYS", "sea_ice", set)) == ice_extent_threshold for set in set_names)) &&
               all(isfile(joinpath(glorys_transport_dir(config), "$day.jld2")) for day in run_days)
 haskey(validation["datasets"], "GLORYS") && !glorys_done &&
     step("GLORYS on the run's days", "analysis/validation_diagnostics.jl", "GLORYS", "--run", config_file)
@@ -71,11 +90,19 @@ outdated(file) = !isfile(file) || mtime(file) < mtime(ocean_output_file)
 isfile(ocean_output_file) || error("No model output $ocean_output_file: run panarctic.jl $config_file first")
 any(outdated(file(set)) for set in set_names, file in (ocean_content_file, ts_profiles_file)) &&
     step("The run's contents and profiles", "analysis/ocean_diagnostics.jl", config_file)
+# analysis/sea_ice_diagnostics.jl writes the run's sea_ice_<set>.jld2 last, after its comparison with the NOAA/NSIDC CDR,
+# so a comparison that failed (e.g. a download) leaves them missing and the step is done again
+ice_outdated(file) = !isfile(file) || mtime(file) < mtime(sea_ice_output_file) ||
+                     stored_extent_threshold(file) != ice_extent_threshold
+isfile(sea_ice_output_file) && any(ice_outdated(sea_ice_file(set)) for set in set_names) &&
+    step("The run's sea ice", "analysis/sea_ice_diagnostics.jl", config_file)
 
 # 4. Figures
 figures_wanted || exit()
 step("Content figures", "plotting/ocean_content.jl", config_file)
 step("Profile figures", "plotting/ts_profiles.jl", config_file, period_options...)
+isfile(sea_ice_output_file) ? step("Sea-ice figures", "plotting/sea_ice.jl", config_file) :
+                              @info "No sea-ice output ($sea_ice_output_file): no sea-ice figures"
 isfile(transport_output_file) ? step("Gateway transports", "plotting/gateway_transports.jl", config_file) :
                                 @info "No online transports ($transport_output_file): no gateway figure"
 first(run_days) < Date(2006, 9, 1) && last(run_days) ≥ Date(2005, 9, 5) &&

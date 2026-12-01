@@ -30,8 +30,9 @@ the figure folder. `--colors` (optional) sets the runs' colours, in the order of
 
 | Step | Script | Computes | Kept in | Shared by |
 |---|---|---|---|---|
-| 1 | `analysis/validation_diagnostics.jl <dataset>` | a dataset's contents and profiles on its own grid (WOA23 once; GLORYS for the run's days, with its transports through the sections) | `<validation_dir>/<dataset>/` | all runs |
+| 1 | `analysis/validation_diagnostics.jl <dataset>` | a dataset's contents and profiles on its own grid (WOA23 once; GLORYS for the run's days, with its sea ice and its transports through the sections) | `<validation_dir>/<dataset>/` | all runs |
 | 2 | `analysis/ocean_diagnostics.jl config.toml` | the run's contents and profiles, from its daily averages | `diagnostics_dir` or `output_dir` | this run |
+| 2 | `analysis/sea_ice_diagnostics.jl config.toml` | the run's sea ice, from its daily averages, and its concentration against the NOAA/NSIDC CDR's on the same columns | `diagnostics_dir` or `output_dir` | this run |
 | 3 | `plotting/*.jl config.toml` | the figures, from the saved results (nothing is recomputed) | `figure_dir` | |
 
 Each step is a script of its own, which can also be run alone, e.g. to compute GLORYS for a whole year ahead of a run
@@ -41,7 +42,9 @@ in a CPU job, to redo only the figures, or to debug one dataset:
 julia +1.13 --project=. analysis/validation_diagnostics.jl WOA23
 julia +1.13 --project=. analysis/validation_diagnostics.jl GLORYS --run config.toml   # or --from 1993-01-01 --to 1993-02-01
 julia +1.13 --project=. analysis/ocean_diagnostics.jl config.toml
+julia +1.13 --project=. analysis/sea_ice_diagnostics.jl config.toml
 julia +1.13 --project=. plotting/ocean_content.jl config.toml
+julia +1.13 --project=. plotting/sea_ice.jl config.toml
 julia +1.13 --project=. plotting/ts_profiles.jl config.toml
 julia +1.13 --project=. plotting/gateway_transports.jl config.toml
 julia +1.13 --project=. analysis/tsubouchi_comparison.jl config.toml
@@ -51,8 +54,9 @@ julia +1.13 --project=. analysis/tsubouchi_comparison.jl config.toml
 
 | Dataset | What | Period | Grid | Gives | Settings |
 |---|---|---|---|---|---|
-| GLORYS | Copernicus GLORYS12 reanalysis, daily means (or monthly: `means` in validation.toml) | 1993–present: the run's days | 1/12°, 50 levels | contents, profiles, transports | [validation.toml](../validation.toml) |
+| GLORYS | Copernicus GLORYS12 reanalysis, daily means (or monthly: `means` in validation.toml) | 1993–present: the run's days | 1/12°, 50 levels | contents, profiles, transports; sea ice (daily, every `every_days` of [sea_ice]) | [validation.toml](../validation.toml) |
 | WOA23 | NOAA World Ocean Atlas 2023, climatologies (Reagan et al., 2024) | 1985–94, 1995–2004, 2005–14, 2015–22 | 0.25°, 102 levels | contents, profiles | [validation.toml](../validation.toml) |
+| NOAA_CDR | NOAA/NSIDC Climate Data Record of passive-microwave sea-ice concentration, v4 (Meier et al.) | 1987–present, daily: the run's days, every `every_days` | 25 km polar stereographic, mapped onto the run's columns | sea-ice area and extent | [validation.toml](../validation.toml) |
 | Tsubouchi2018 | mooring-based gateway transports (Tsubouchi et al., 2018) | Sep 2005 – Aug 2006, monthly | 4 gateways | transports | [references/](references) |
 
 The gridded datasets (GLORYS, WOA23) go through the model's own code on their own grids, over the part inside the model
@@ -79,6 +83,8 @@ dataset's grid. `julia +1.13 --project=. plotting/regions.jl config.toml` draws 
 | `{heat,freshwater,salt}_content_<set>.png` | content by region over the run: the run(s), GLORYS, each WOA23 decade |
 | `{temperature,salinity}_profiles_<set>.png` | mean profiles by region over a period (`--from`, `--to`; by default the runs' days): the run(s), GLORYS, and WOA23's months of that period from the overlapping decade(s) |
 | `gateway_transports.png` | volume, heat and freshwater through each section: model and GLORYS |
+| `sea_ice_{extent,area,volume,thickness,speed}_<set>.png` | sea ice by region over the run: the run(s), GLORYS, and for extent and area the NOAA/NSIDC CDR (with the run on the CDR's columns, dashed: the pole hole and coasts left out of both) |
+| `sea_ice_<set>.md` (one run) | the same, as means over the run by region and by month |
 | `tsubouchi_comparison.png`, `tsubouchi_comparison.md` (in `output_dir`) | monthly gateway transports against Tsubouchi et al. (2018), for runs in Sep 2005 – Aug 2006 |
 
 ## Settings and files
@@ -91,12 +97,15 @@ dataset's grid. `julia +1.13 --project=. plotting/regions.jl config.toml` draws 
   paper's figures), kept in the repo with their source and uncertainty in the header. Anything large or downloadable
   goes in `validation_dir` instead.
 - `<validation_dir>/<dataset>/raw/`: downloads and copies of the dataset.
-- `<validation_dir>/<dataset>/<family>/<set>/`: its diagnostics of one family (`ocean_content`, `ts_profiles`; see
-  `diagnostics/`), `regions.jld2` and one file per period (a day for GLORYS, a month for GLORYSMonthly, a decade for
-  WOA23), shared by all runs.
+- `<validation_dir>/<dataset>/<family>/<set>/`: its diagnostics of one family (`ocean_content`, `ts_profiles`,
+  `sea_ice`; see `diagnostics/`), `regions.jld2` and one file per period (a day for GLORYS, a month for GLORYSMonthly,
+  a decade for WOA23; GLORYS's sea ice always a day, in `GLORYS/sea_ice`), shared by all runs.
   The contents are computed again when their settings change.
 - `<validation_dir>/GLORYS/transports/<key>/`: GLORYS's transports, a file per day, for one set of sections and reference
   values (described in its `sections.toml`).
+- `<validation_dir>/NOAA_CDR/raw/`: the observed daily concentration files. The CDR has no sea floor to define the
+  regions with, and its pole hole and coasts must be left out of the model too, so it is compared with each run on the
+  run's columns (`sea_ice_cdr_<set>.jld2` with the run's diagnostics) rather than on a grid of its own.
 
 ## Adding a dataset or a diagnostic
 
@@ -112,7 +121,9 @@ For a new dataset:
    the table above.
 4. Its lines in `plotting/ocean_content.jl` and `plotting/ts_profiles.jl`, read like GLORYS's or WOA23's.
 
-For a new family of diagnostics (e.g. sea ice): its computing file in `diagnostics/`, used for the run and for the
-datasets alike; its `analysis/` script for a run and its `plotting/` script; the readers of the datasets that give it;
-and the steps for it in `analysis/compare_with_validation.jl`. (A single list of the families, read by
-`compare_with_validation.jl` and `validation_diagnostics.jl`, is planned with the first new one.)
+For a new family of diagnostics: its computing file in `diagnostics/`, used for the run and for the datasets alike;
+its `analysis/` script for a run and its `plotting/` script; the readers of the datasets that give it; and the steps
+for it in `analysis/compare_with_validation.jl`. Sea ice is the first such family: `diagnostics/sea_ice.jl`,
+`analysis/sea_ice_diagnostics.jl`, `plotting/sea_ice.jl`, `validation/noaa_cdr.jl`, and `glorys_sea_ice_diagnostics!`
+in `validation/glorys.jl`. (A single list of the families, read by `compare_with_validation.jl` and
+`validation_diagnostics.jl`, is still to do.)

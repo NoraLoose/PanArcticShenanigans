@@ -188,3 +188,45 @@ function glorys_transports!(days, config)
     end
     @info "GLORYS transports of $(length(missing_days)) days written to $dir"
 end
+
+# ## Sea ice
+
+"""
+    glorys_sea_ice_diagnostics!(days; settings, set_names, grid_date = first(days))
+
+GLORYS's sea-ice area, extent, volume, thickness and speed (diagnostics/sea_ice.jl) on each day of `days`, from its
+daily means of siconc, sithick, usi and vsi on its own 1/12° cells (the speed of its eastward and northward ice
+velocity), over the columns inside the model domain (domain.jl), for each region set of `set_names`; kept in
+<validation_dir>/GLORYS/sea_ice/<set>/<day>.jld2 (with the regions once in regions.jld2). Always the daily means (2-D,
+small), whatever [datasets.GLORYS] means is; the cells and regions are those of the contents (glorys_grid of the period
+of `grid_date`: pass the first day of the contents' days, so that no other 3-D file is read). Days already there are
+skipped. Needs domain.jl, diagnostics/sea_ice.jl and validation_config.jl.
+"""
+function glorys_sea_ice_diagnostics!(days; settings, set_names, grid_date = nothing)
+    isempty(days) && return @info "GLORYS sea ice: no day of [sea_ice] every_days in the period"
+    region = BoundingBox(longitude = (-180, 180), latitude = (φ_south, 90))
+    grid, _, _ = glorys_grid(region, first(glorys_periods([something(grid_date, first(days))]));
+                             dataset = glorys_means() == "monthly" ? GLORYSMonthly() : GLORYSDaily())
+    within = within_model_domain(grid)
+    sets   = [region_masks(grid; set, within) for set in set_names]
+    for regions in sets
+        save_dataset_regions("GLORYS", "sea_ice", regions, grid; settings = sea_ice_file_settings(settings))
+    end
+    area = cell_areas(grid)
+    Nx, Ny = size(grid)[1:2]
+
+    for date in Date.(days)
+        todo = [regions for regions in sets if !isfile(period_file("GLORYS", "sea_ice", regions.set, string(date)))]
+        isempty(todo) && continue
+        variable(name) = (v = read_glorys(name, GLORYSDaily(), region; date);
+                          size(v.data) == (Nx, Ny) || error("GLORYS's $name ($(size(v.data))) is not on the grid of its deptho ($Nx × $Ny)");
+                          v.data)
+        ℵ = variable(:sea_ice_concentration)
+        h = variable(:sea_ice_thickness)
+        speed = hypot.(variable(:sea_ice_u_velocity), variable(:sea_ice_v_velocity))   # NaN on land and open water
+        for regions in todo
+            result = sea_ice_statistics(area, ℵ, h, speed, regions; settings...)
+            save_dataset_period("GLORYS", "sea_ice", regions.set, string(date), [result]; dates = [date])
+        end
+    end
+end
