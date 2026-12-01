@@ -19,28 +19,46 @@ using Printf
 const cdr_thredds = "https://www.ncei.noaa.gov/thredds"
 const cdr_catalogs = Dict{Int, String}()
 
+# A download from NCEI, tried again after a pause when it fails (the THREDDS server is sometimes slow to answer);
+# `fetch` makes the whole download each time
+function cdr_with_retries(fetch, url; attempts = 3, pause_seconds = 30)
+    for attempt in 1:attempts
+        try
+            return fetch()
+        catch failure
+            attempt == attempts && rethrow()
+            @warn "NOAA/NSIDC CDR: $url failed ($(sprint(showerror, failure))); attempt $(attempt + 1) of $attempts in $pause_seconds s"
+            sleep(pause_seconds)
+        end
+    end
+end
+
 function cdr_year_catalog(year)
     haskey(cdr_catalogs, year) && return cdr_catalogs[year]
     url = "$cdr_thredds/catalog/cdr/sea-ice-concentration/$year/catalog.xml"
-    cdr_catalogs[year] = String(take!(Downloads.download(url, IOBuffer())))
+    cdr_catalogs[year] = cdr_with_retries(() -> String(take!(Downloads.download(url, IOBuffer()))), url)
     return cdr_catalogs[year]
 end
 
 """
     cdr_file(date)
 
-The path of the observed daily file of `date` in <validation_dir>/NOAA_CDR/raw, downloaded if needed; `nothing` if the
-record has no file for that day.
+The path of the observed daily file of `date` in <validation_dir>/NOAA_CDR/raw: the one already there if there is one
+(without asking NCEI), else downloaded; `nothing` if the record has no file for that day.
 """
 function cdr_file(date)
     stamp = Dates.format(Date(date), "yyyymmdd")
     pattern = Regex("seaice_conc_daily_nh_[a-z0-9]+_$(stamp)_v[0-9]+r[0-9]+\\.nc")
+    raw = raw_dir("NOAA_CDR")
+    on_disk = isdir(raw) ? sort(filter(n -> endswith(n, ".nc") && occursin(pattern, n), readdir(raw))) : String[]
+    isempty(on_disk) || return joinpath(raw, first(on_disk))
     names = sort(unique(m.match for m in eachmatch(pattern, cdr_year_catalog(year(date)))))
     isempty(names) && return nothing
     path = joinpath(raw_dir("NOAA_CDR"), first(names))
     if !isfile(path)
         partial = path * ".part"
-        Downloads.download("$cdr_thredds/fileServer/cdr/sea-ice-concentration/$(year(date))/$(first(names))", partial)
+        url = "$cdr_thredds/fileServer/cdr/sea-ice-concentration/$(year(date))/$(first(names))"
+        cdr_with_retries(() -> Downloads.download(url, partial), url)
         mv(partial, path; force = true)
     end
     return path

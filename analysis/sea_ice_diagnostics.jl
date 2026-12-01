@@ -106,8 +106,10 @@ function compare_sea_ice_with_cdr()
     end
 end
 
-# An earlier comparison is not kept: it may have other days or another threshold
+# Earlier results are not kept: the comparison may have other days or another threshold, and without the run's files
+# an unfinished run of this script (e.g. a failed download) is done again by analysis/compare_with_validation.jl
 foreach(regions -> rm(sea_ice_cdr_file(regions.set); force = true), sets)
+foreach(regions -> rm(sea_ice_file(regions.set); force = true), sets)
 haskey(validation["datasets"], "NOAA_CDR") ? compare_sea_ice_with_cdr() :
                                              @info "No [datasets.NOAA_CDR] in validation.toml: no comparison with it"
 
