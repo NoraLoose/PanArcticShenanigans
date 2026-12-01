@@ -121,8 +121,7 @@ for set in region_set_names(validation)
             if !isnothing(udash)
                 n = getfield(udash, Symbol("n_$field"))[:, r]
                 if any(n .> 0)
-                    observed = n .> 0
-                    scatterlines!(ax, getfield(udash, field)[observed, r], udash.level_depths[observed]; color = :purple,
+                    scatterlines!(ax, getfield(udash, field)[:, r], udash.level_depths; color = :purple,
                                   markersize = 5, linewidth = 1.5)
                     text!(ax, 0.98, 0.02; text = "UDASH: $(maximum(n)) profiles", space = :relative,
                           align = (:right, :bottom), fontsize = 10, color = :purple)
