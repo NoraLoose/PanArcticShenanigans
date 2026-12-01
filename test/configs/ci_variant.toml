@@ -12,7 +12,6 @@ Nz               = 10
 depth            = 5000
 bathymetry       = "GLORYS"
 bottom           = "full"
-partial_cell_fix = false
 
 [time]
 start_date = 2005-09-05
