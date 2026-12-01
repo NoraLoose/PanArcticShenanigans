@@ -29,10 +29,11 @@ woa_file_url(variable, decade, period) =
     join((woa_url, variable == "t" ? "temperature" : "salinity", "netcdf", decade, "0.25", woa_filename(variable, decade, period)), "/")
 
 # Whether NCEI has this climatology: at 0.25°, some decades have no monthly ones (1985–1994 and 1995–2004 have only the
-# annual and seasonal climatologies)
+# annual and seasonal climatologies). One already cached, or downloaded (or linked) into woa_dir, is available.
 function woa_available(variable, decade, period; south)
-    cache = joinpath(woa_dir, decade, replace(woa_filename(variable, decade, period), ".nc" => "_an_$(south)N.jld2"))
-    isfile(cache) && return true
+    file  = woa_filename(variable, decade, period)
+    cache = joinpath(woa_dir, decade, replace(file, ".nc" => "_an_$(south)N.jld2"))
+    (isfile(cache) || isfile(joinpath(woa_dir, decade, file))) && return true
     response = Downloads.request(woa_file_url(variable, decade, period); method = "HEAD", throw = false)
     return response isa Downloads.Response && response.status == 200
 end

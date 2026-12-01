@@ -1,0 +1,64 @@
+# The tests (test/runtests.jl) on every pull request and every push to main: the model on the CPU, the analysis, the
+# validation and the figures, on synthetic data (no downloads, no secrets), with line coverage for Codecov. One job per
+# test group, in parallel; each that needs the model's output runs the model itself (most of a job is compiling).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.group }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120   # the first run, with no package cache yet, also precompiles everything
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [unit, model, variant, validation, validation_runs, figures]
+    env:
+      JULIA_NUM_THREADS: 4
+      PANARCTIC_TESTS: ${{ matrix.group }}
+      PANARCTIC_TEST_DIR: ${{ github.workspace }}/test/work
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.13'
+      - uses: julia-actions/cache@v2   # packages and their precompiled images
+      - name: Install packages
+        run: julia --project=. -e 'using Pkg; Pkg.instantiate(); Pkg.precompile()'
+      - name: Synthetic data cache   # written by test/synthetic_data.jl; kept until that or the fixture changes
+        uses: actions/cache@v4
+        with:
+          path: test/work/data
+          key: synthetic-data-${{ matrix.group }}-${{ hashFiles('test/synthetic_data.jl', 'test/data/*') }}
+      - name: Tests
+        timeout-minutes: 40   # the aim is under 30
+        run: julia --code-coverage=@${{ github.workspace }} --project=. test/runtests.jl
+      - name: Coverage
+        if: always()
+        run: julia -e 'using Pkg; Pkg.activate(temp = true); Pkg.add("CoverageTools"); include("test/coverage.jl")'
+      - uses: codecov/codecov-action@v5
+        if: always()
+        with:
+          files: lcov.info
+          flags: ${{ matrix.group }}
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
+      - name: Keep the figures and the run's monitor and tables
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ matrix.group }}
+          path: |
+            test/work/figures
+            test/work/output/*/*.csv
+            test/work/output/*/*.md
+          if-no-files-found: ignore

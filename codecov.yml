@@ -1,0 +1,22 @@
+# Codecov (https://about.codecov.io): the line coverage of the tests (.github/workflows/CI.yml). Each of the six test
+# jobs uploads its own report; Codecov merges them, and reports only once all six are in.
+codecov:
+  notify:
+    after_n_builds: 6
+
+comment:
+  layout: "condensed_header, diff, flags, files"
+  after_n_builds: 6
+
+coverage:
+  status:
+    project:
+      default:
+        target: auto      # a pull request should not lower the coverage...
+        threshold: 1%     # ...by more than 1 %
+    patch:
+      default:
+        informational: true   # the coverage of the changed lines is shown, but does not fail the check
+
+ignore:
+  - "test"
