@@ -43,18 +43,18 @@ isempty(averages) && error("No averages in $sea_ice_output_file yet")
 average_hours = config["output"]["average_hours"]
 window = Millisecond(round(Int, average_hours * 3600_000))
 start  = DateTime(config["time"]["start_date"])
-window_start(n) = start + Millisecond(round(Int, 1000 * times[n])) - window
-dates = window_start.(averages)
+sea_ice_window_start(n) = start + Millisecond(round(Int, 1000 * times[n])) - window
+dates = sea_ice_window_start.(averages)
 
-saved(file, name, n) = file["timeseries/$name/$(iterations[n])"]
+saved_sea_ice(file, name, n) = file["timeseries/$name/$(iterations[n])"]
 
 # ## The run's statistics, every average
 
 results = jldopen(sea_ice_output_file) do file
     map(averages) do n
-        ℵ = saved_centres(saved(file, "ℵ", n), Nx, Ny)
-        h = saved_centres(saved(file, "h", n), Nx, Ny)
-        speed = saved_ice_speed(saved(file, "uᵢ", n), saved(file, "vᵢ", n), Nx, Ny)
+        ℵ = saved_centres(saved_sea_ice(file, "ℵ", n), Nx, Ny)
+        h = saved_centres(saved_sea_ice(file, "h", n), Nx, Ny)
+        speed = saved_ice_speed(saved_sea_ice(file, "uᵢ", n), saved_sea_ice(file, "vᵢ", n), Nx, Ny)
         [sea_ice_statistics(area, ℵ, h, speed, regions; settings...) for regions in sets]
     end
 end
@@ -68,7 +68,7 @@ end
 
 # ## Against the NOAA/NSIDC CDR, on the days of [sea_ice] every_days
 
-function compare_with_cdr()
+function compare_sea_ice_with_cdr()
     average_hours == 24 || return @info "Averages of $average_hours h, not daily: no comparison with the NOAA/NSIDC CDR"
     averaged_days = Date.(dates)
     compared = [n for (n, day) in zip(averages, averaged_days) if day in sea_ice_days([day])]
@@ -83,7 +83,7 @@ function compare_with_cdr()
     kept, model, observed = Int[], [], []
     jldopen(sea_ice_output_file) do file
         for n in compared
-            day = Date(window_start(n))
+            day = Date(sea_ice_window_start(n))
             path = cdr_file(day)
             if isnothing(path)
                 @warn "No NOAA/NSIDC CDR file for $day: left out"
@@ -94,7 +94,7 @@ function compare_with_cdr()
                 cell_x, cell_y = cdr_columns(observation, λ, φ, ocean)
             end
             ℵᵒ = cdr_on_columns(observation, cell_x, cell_y)
-            ℵ  = saved_centres(saved(file, "ℵ", n), Nx, Ny)
+            ℵ  = saved_centres(saved_sea_ice(file, "ℵ", n), Nx, Ny)
             valid = isfinite.(ℵᵒ)
             push!(model,    [sea_ice_statistics(area, ℵ,  nothing, nothing, regions; valid, settings...) for regions in sets])
             push!(observed, [sea_ice_statistics(area, ℵᵒ, nothing, nothing, regions; valid, settings...) for regions in sets])
@@ -107,10 +107,10 @@ function compare_with_cdr()
     for (s, regions) in enumerate(sets)
         both = [(; model_area = m[s].area, model_extent = m[s].extent, observed_area = o[s].area,
                    observed_extent = o[s].extent) for (m, o) in zip(model, observed)]
-        save_diagnostics(sea_ice_cdr_file(regions.set), both, regions, grid; dates = window_start.(kept),
+        save_diagnostics(sea_ice_cdr_file(regions.set), both, regions, grid; dates = sea_ice_window_start.(kept),
                          settings = sea_ice_file_settings(settings), times = times[kept], average_hours)
     end
 end
 
-haskey(validation["datasets"], "NOAA_CDR") ? compare_with_cdr() :
+haskey(validation["datasets"], "NOAA_CDR") ? compare_sea_ice_with_cdr() :
                                              @info "No [datasets.NOAA_CDR] in validation.toml: no comparison with it"

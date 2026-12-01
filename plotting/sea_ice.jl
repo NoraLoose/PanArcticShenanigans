@@ -24,26 +24,26 @@ include("runs.jl")
 using Printf
 
 # A run's file `name`_<set>.jld2 in its diagnostics folder (as read_run), which may be missing
-run_file(c, name, set) = joinpath(isempty(get(paths, "diagnostics_dir", "")) ? paths["output_dir"] : paths["diagnostics_dir"],
+sea_ice_run_file(c, name, set) = joinpath(isempty(get(paths, "diagnostics_dir", "")) ? paths["output_dir"] : paths["diagnostics_dir"],
                                   get(c, "experiment", ""), "$(name)_$(lowercase(set)).jld2")
 
-finite_mean(x) = (f = filter(isfinite, x); isempty(f) ? NaN : sum(f) / length(f))
+sea_ice_mean(x) = (f = filter(isfinite, x); isempty(f) ? NaN : sum(f) / length(f))
 
 for set in region_set_names(validation)
     runs = read_runs("sea_ice", set)
-    run  = first(runs)
-    all(r.extent_threshold == run.extent_threshold && r.regions_codes == run.regions_codes for r in runs) ||
+    first_run = first(runs)
+    all(r.extent_threshold == first_run.extent_threshold && r.regions_codes == first_run.regions_codes for r in runs) ||
         error("The runs' sea ice ($set) was computed with different settings or regions")
-    codes, names = run.regions_codes, run.regions_names
+    codes, region_names = first_run.regions_codes, first_run.regions_names
     R = length(codes)
 
     start = minimum(r.start for r in runs)   # the time axis: days since the earliest start
-    days(dates) = Dates.value.(dates .- start) ./ 86400_000
+    day_axis(dates) = Dates.value.(dates .- start) ./ 86400_000
     spans = run_spans(runs)
     first_day, last_day = minimum(first.(spans)), maximum(last.(spans))
 
     # GLORYS's days within the runs' span, joined along time: (; dates, area, extent, ...) with (region, day) arrays
-    same_settings(d) = d.extent_threshold == run.extent_threshold
+    same_settings(d) = d.extent_threshold == first_run.extent_threshold
     glorys_days = filter(p -> first_day ≤ DateTime(only(p.dates)) < last_day,
                          something(read_dataset("GLORYS", "sea_ice", set; same_settings), []))
     glorys = isempty(glorys_days) ? nothing :
@@ -53,7 +53,7 @@ for set in region_set_names(validation)
     isnothing(glorys) && @warn "No GLORYS sea ice ($set) for the runs' days: analysis/validation_diagnostics.jl GLORYS --run <config>"
 
     # Each run's comparison with the NOAA/NSIDC CDR, if it has one
-    cdrs = [isfile(run_file(c, "sea_ice_cdr", set)) ? read_run(c, e, "sea_ice_cdr", set) : nothing
+    cdrs = [isfile(sea_ice_run_file(c, "sea_ice_cdr", set)) ? read_run(c, e, "sea_ice_cdr", set) : nothing
             for (c, e) in zip(configs, experiments)]
     all(isnothing, cdrs) && @warn "No comparison with the NOAA/NSIDC CDR ($set): analysis/sea_ice_diagnostics.jl <config>"
 
@@ -67,15 +67,15 @@ for set in region_set_names(validation)
     function draw(name, label, value; cdr = false, upper = nothing)
         fig = Figure(size = figure_size(n))
         for (p, r) in enumerate(shown)
-            ax = Axis(panel(fig, p, n); title = "$(codes[r])  $(names[r])", xlabel = "days since $(Date(start))")
+            ax = Axis(panel(fig, p, n); title = "$(codes[r])  $(region_names[r])", xlabel = "days since $(Date(start))")
             for (k, d) in enumerate(runs)
                 label_k = length(runs) == 1 ? "model" : d.experiment
-                lines!(ax, days(d.dates .+ d.window / 2), value(d)[r, :]; color = run_colors[k], label = label_k)
-                isnothing(upper) || lines!(ax, days(d.dates .+ d.window / 2), upper(d)[r, :]; color = run_colors[k],
+                lines!(ax, day_axis(d.dates .+ d.window / 2), value(d)[r, :]; color = run_colors[k], label = label_k)
+                isnothing(upper) || lines!(ax, day_axis(d.dates .+ d.window / 2), upper(d)[r, :]; color = run_colors[k],
                                            linestyle = :dot)
                 if cdr && !isnothing(cdrs[k])
                     c = cdrs[k]
-                    lines!(ax, days(c.dates .+ Hour(12)), value((; area = c.model_area, extent = c.model_extent))[r, :];
+                    lines!(ax, day_axis(c.dates .+ Hour(12)), value((; area = c.model_area, extent = c.model_extent))[r, :];
                            color = run_colors[k], linestyle = :dash, label = "$label_k on the CDR's columns")
                 end
             end
@@ -83,16 +83,25 @@ for set in region_set_names(validation)
                 k = findfirst(!isnothing, cdrs)
                 if !isnothing(k)
                     c = cdrs[k]
-                    scatterlines!(ax, days(c.dates .+ Hour(12)),
+                    scatterlines!(ax, day_axis(c.dates .+ Hour(12)),
                                   value((; area = c.observed_area, extent = c.observed_extent))[r, :];
                                   color = :gray50, markersize = 5, label = "NOAA/NSIDC CDR")
                 end
             end
             if !isnothing(glorys)
-                scatterlines!(ax, days(glorys.dates .+ Hour(12)), value(glorys)[r, :]; color = :black, markersize = 5,
+                scatterlines!(ax, day_axis(glorys.dates .+ Hour(12)), value(glorys)[r, :]; color = :black, markersize = 5,
                               label = "GLORYS")
-                isnothing(upper) || scatter!(ax, days(glorys.dates .+ Hour(12)), upper(glorys)[r, :]; color = :black,
+                isnothing(upper) || scatter!(ax, day_axis(glorys.dates .+ Hour(12)), upper(glorys)[r, :]; color = :black,
                                              marker = :utriangle, markersize = 6)
+            end
+            # A region shown for its ice area whose values here are all NaN (e.g. speeds where no cell is above the
+            # threshold, or a thickness where GLORYS has no ice): say so instead of an empty 0–10 axis
+            drawn = [value(d)[r, :] for d in runs]
+            isnothing(glorys) || push!(drawn, value(glorys)[r, :])
+            if !any(any(isfinite, v) for v in drawn)
+                xlims!(ax, day_axis([first_day, last_day])...)
+                hideydecorations!(ax; grid = false)
+                text!(ax, 0.5, 0.5; text = "no ice", space = :relative, align = (:center, :center), color = :gray40)
             end
             p == 1 && axislegend(ax; position = :lb, framevisible = false, merge = true, labelsize = 10)
         end
@@ -102,7 +111,7 @@ for set in region_set_names(validation)
         @info "Wrote $file"
     end
 
-    draw("extent", "sea-ice extent, concentration > $(run.extent_threshold) (10⁶ km²)", d -> d.extent ./ 1e12; cdr = true)
+    draw("extent", "sea-ice extent, concentration > $(first_run.extent_threshold) (10⁶ km²)", d -> d.extent ./ 1e12; cdr = true)
     draw("area", "sea-ice area Σ A ℵ (10⁶ km²)", d -> d.area ./ 1e12; cdr = true)
     draw("volume", "sea-ice volume (10³ km³)", d -> d.volume ./ 1e12)
     draw("thickness", "mean thickness of the ice, volume / area (m)", d -> d.thickness)
@@ -115,13 +124,14 @@ for set in region_set_names(validation)
     io = IOBuffer()
     println(io, "# Sea ice: $title, $set regions\n")
     println(io, "Run / GLORYS", isnothing(cdr) ? "" : " (/ NOAA/NSIDC CDR, with the run on the CDR's columns)",
-            ". Extent (concentration > $(run.extent_threshold)) and area in 10⁶ km², volume in 10³ km³, thickness ",
+            ". Extent (concentration > $(first_run.extent_threshold)) and area in 10⁶ km², volume in 10³ km³, thickness ",
             "(volume / area) in m, speeds in m/s over the cells with ice. GLORYS on the days of [sea_ice] every_days. ",
             "Means over $(Date(first_day)) to $(Date(last_day)).\n")
-    pair(a, b; format = "%.2f") = Printf.format(Printf.Format(format), a) * " / " *
-                                  (isnothing(b) ? "—" : Printf.format(Printf.Format(format), b))
-    g(q, r) = isnothing(glorys) ? nothing : finite_mean(getfield(glorys, q)[r, :])
-    m(q, r) = finite_mean(getfield(run, q)[r, :])
+    # "—" where there is no value (no GLORYS) or it is NaN (no ice in the region, or none above the threshold)
+    table_cell(x, format) = isnothing(x) || !isfinite(x) ? "—" : Printf.format(Printf.Format(format), x)
+    pair(a, b; format = "%.2f") = table_cell(a, format) * " / " * table_cell(b, format)
+    g(q, r) = isnothing(glorys) ? nothing : sea_ice_mean(getfield(glorys, q)[r, :])
+    m(q, r) = sea_ice_mean(getfield(first_run, q)[r, :])
     println(io, "| Region | Extent | Area | Volume | Thickness | Mean speed | 95 % speed |",
             isnothing(cdr) ? "" : " Extent: run on CDR columns / CDR |")
     println(io, "|---|---|---|---|---|---|---|", isnothing(cdr) ? "" : "---|")
@@ -132,29 +142,29 @@ for set in region_set_names(validation)
                  pair(m(:thickness, r), g(:thickness, r)),
                  pair(m(:mean_speed, r), g(:mean_speed, r); format = "%.3f"),
                  pair(m(:p95_speed, r),  g(:p95_speed, r);  format = "%.3f")]
-        isnothing(cdr) || push!(cells, pair(finite_mean(cdr.model_extent[r, :]) / 1e12, finite_mean(cdr.observed_extent[r, :]) / 1e12))
-        println(io, "| $(codes[r]) $(names[r]) | ", join(cells, " | "), " |")
+        isnothing(cdr) || push!(cells, pair(sea_ice_mean(cdr.model_extent[r, :]) / 1e12, sea_ice_mean(cdr.observed_extent[r, :]) / 1e12))
+        println(io, "| $(codes[r]) $(region_names[r]) | ", join(cells, " | "), " |")
     end
 
     # By month, summed over the regions of the set (for PAN, the whole domain)
     month_of(dates) = Date.(year.(dates), month.(dates))
-    run_middles = run.dates .+ run.window / 2
+    run_middles = first_run.dates .+ first_run.window / 2
     total(x) = vec(sum(x; dims = 1))
     println(io, "\n## By month, all $set regions together\n")
     println(io, "| Month | Extent | Area | Volume |", isnothing(cdr) ? "" : " Extent: run on CDR columns / CDR |")
     println(io, "|---|---|---|---|", isnothing(cdr) ? "" : "---|")
     for month_start in unique(month_of(run_middles))
         in_month(dates) = month_of(dates) .== month_start
-        mean_in(x, dates) = (sel = x[in_month(dates)]; isempty(sel) ? nothing : finite_mean(sel))
+        mean_in(x, dates) = (sel = x[in_month(dates)]; isempty(sel) ? nothing : sea_ice_mean(sel))
         gm(q) = isnothing(glorys) ? nothing : mean_in(total(getfield(glorys, q)), glorys.dates .+ Hour(12))
         scaled(x) = isnothing(x) ? x : x / 1e12
-        cells = [pair(mean_in(total(run.extent), run_middles) / 1e12, scaled(gm(:extent))),
-                 pair(mean_in(total(run.area), run_middles) / 1e12,   scaled(gm(:area))),
-                 pair(mean_in(total(run.volume), run_middles) / 1e12, scaled(gm(:volume)))]
+        cells = [pair(mean_in(total(first_run.extent), run_middles) / 1e12, scaled(gm(:extent))),
+                 pair(mean_in(total(first_run.area), run_middles) / 1e12,   scaled(gm(:area))),
+                 pair(mean_in(total(first_run.volume), run_middles) / 1e12, scaled(gm(:volume)))]
         if !isnothing(cdr)
             cdr_days = cdr.dates .+ Hour(12)
             a, b = mean_in(total(cdr.model_extent), cdr_days), mean_in(total(cdr.observed_extent), cdr_days)
-            push!(cells, isnothing(a) ? "—" : pair(a / 1e12, b / 1e12))
+            push!(cells, pair(scaled(a), scaled(b)))
         end
         println(io, "| $(Dates.format(month_start, "yyyy-mm")) | ", join(cells, " | "), " |")
     end
