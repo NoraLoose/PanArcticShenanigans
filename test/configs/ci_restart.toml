@@ -1,0 +1,43 @@
+# ci.toml continued from its latest checkpoint (day 2) to noon on 7 September (restart = true): the restart path of
+# panarctic.jl with the standard options (test/runtests.jl, group model). Same experiment, so it appends to the output
+# of ci.toml.
+
+architecture = "CPU"
+experiment   = "ci"
+
+[grid]
+spacing_km       = 100
+Nz               = 10
+depth            = 5000
+bathymetry       = "GLORYS"
+bottom           = "partial"
+
+[time]
+start_date = 2005-09-05
+end_date   = 2005-09-07T12:00
+dt_minutes = 20
+
+[atmosphere]
+jra55             = "multi_year"
+pressure          = false
+inverse_barometer = false
+
+[output]
+average_hours   = 12
+checkpoint_days = 1
+restart         = true
+monitor_hours   = 3
+
+[transports]
+online                = true
+reference_temperature = 0
+reference_salinity    = 34.8
+
+[boundaries]
+velocity_inflow_days      = 0.0417
+tracer_inflow_km          = 20
+relaxation_hours          = 6
+follow_glorys_volume      = true
+volume_relaxation_days    = 1
+follow_glorys_tendency    = false
+net_inflow_depth_exponent = 0.5

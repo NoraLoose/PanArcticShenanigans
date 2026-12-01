@@ -7,7 +7,7 @@
 # The groups, each a job of its own on GitHub (.github/workflows/CI.yml), so that they run in parallel:
 #
 #   unit             unit tests (test/unit.jl), and the validation datasets' diagnostics that need no run
-#   model            the main run (test/configs/ci.toml), the offline transports
+#   model            the main run (test/configs/ci.toml) and its restart, the offline transports
 #   variant          the other options of panarctic.jl (test/configs/ci_variant.toml), and a restart
 #   validation       the main run, then compare_with_validation.jl for it
 #   validation_runs  the main run, then compare_with_validation.jl for it and a copy of it together (two runs)
@@ -55,21 +55,24 @@ end
 end
 
 "model" in groups && @testset "Model" begin
-    @testset "Run (panarctic.jl)" begin
-        @test main_run()
+    @testset "Run and restart (panarctic.jl)" begin
+        # The run, then its restart from the latest checkpoint (day 2) to 2.5 days, in one process: compiled once
+        @test julia("test/run_in_process.jl", "panarctic.jl", config("ci"), "--", "panarctic.jl", config("ci_restart"))
         for file in ("arctic_ocean.jld2", "arctic_sea_ice.jld2", "arctic_transports.jld2", "monitor.csv",
                      "config.toml", "paths.toml", "sections.toml")
             @test isfile(joinpath(output("ci"), file))
         end
-        @test isfile(joinpath(output("ci"), "arctic_checkpoint_iteration144.jld2"))   # day 2
+        @test isfile(joinpath(output("ci"), "arctic_checkpoint_iteration144.jld2"))   # day 2, where the restart starts
         ocean = joinpath(output("ci"), "arctic_ocean.jld2")
-        @test saved_times(ocean) == 5                        # the initial state and four 12-hour averages
+        @test saved_times(ocean) == 6                        # the initial state, four 12-hour averages and the restart's
+        @test all_finite(ocean, "T") && all_finite(ocean, "S") && all_finite(ocean, "u")
+        @test TOML.parsefile(joinpath(output("ci"), "config.toml"))["output"]["restart"]   # the latest run's config
         T, S = last_saved(ocean, "T"), last_saved(ocean, "S")
-        @test all(isfinite, T) && all(isfinite, S)
         @test -3 < minimum(T) && maximum(T) < 25
         @test 0 ≤ minimum(S) && maximum(S) < 40
+        @test all_finite(joinpath(output("ci"), "arctic_sea_ice.jld2"), "h")
         h = last_saved(joinpath(output("ci"), "arctic_sea_ice.jld2"), "h")
-        @test all(isfinite, h) && 0 ≤ minimum(h) && maximum(h) < 10
+        @test 0 ≤ minimum(h) && maximum(h) < 10
         jldopen(joinpath(output("ci"), "arctic_transports.jld2")) do transports
             @test transports["metadata/units"]["volume"] == "Sv"
             @test haskey(transports, "sections/fram_strait/u_faces")
@@ -103,7 +106,7 @@ end
     @testset "Restart from the latest checkpoint" begin
         @test julia("panarctic.jl", config("ci_variant_restart"))
         @test saved_times(ocean) == 4                        # 12 more hours, appended
-        @test all(isfinite, last_saved(ocean, "T"))
+        @test all_finite(ocean, "T")
         @test TOML.parsefile(joinpath(output("ci_variant"), "config.toml"))["output"]["restart"]   # the latest run's config
     end
 end

@@ -48,3 +48,4 @@ end
 saved_iterations(file) = jldopen(f -> sort(filter(!=("serialized"), keys(f["timeseries/t"])), by = s -> parse(Int, s)), file)
 saved_times(file) = length(saved_iterations(file))
 last_saved(file, name) = jldopen(f -> f["timeseries/$name/$(last(saved_iterations(file)))"], file)
+all_finite(file, name) = jldopen(f -> all(all(isfinite, f["timeseries/$name/$i"]) for i in saved_iterations(file)), file)
