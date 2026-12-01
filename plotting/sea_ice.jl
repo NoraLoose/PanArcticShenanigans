@@ -5,7 +5,7 @@
 #   sea_ice_extent_<set>.png, sea_ice_area_<set>.png
 #       the run(s) (solid), GLORYS (black) and the NOAA/NSIDC CDR (grey), with each run also on the CDR's columns
 #       (dashed): the satellite's pole hole and the coasts are left out of both, so the dashed line is the one to compare
-#       with the CDR
+#       with the CDR. Runs on different columns or days each have their own CDR series (in the run's colour, dash-dot)
 #   sea_ice_volume_<set>.png, sea_ice_thickness_<set>.png
 #       the run(s) and GLORYS (the CDR has no thickness)
 #   sea_ice_speed_<set>.png
@@ -57,9 +57,16 @@ for set in region_set_names(validation)
             for (c, e) in zip(configs, experiments)]
     all(isnothing, cdrs) && @warn "No comparison with the NOAA/NSIDC CDR ($set): analysis/sea_ice_diagnostics.jl <config>"
 
-    # The regions with ice in a run or in GLORYS
+    # Each run's observed series, once: runs on the same columns and days have the same one
+    same_cdr(a, b) = a.dates == b.dates && isequal(a.observed_area, b.observed_area) &&
+                     isequal(a.observed_extent, b.observed_extent)
+    cdr_shown = [k for k in eachindex(cdrs) if !isnothing(cdrs[k]) &&
+                 !any(!isnothing(cdrs[j]) && same_cdr(cdrs[j], cdrs[k]) for j in 1:k-1)]
+
+    # The regions with ice in a run, in GLORYS or in the NOAA/NSIDC CDR
     has_ice(r) = any(maximum(d.area[r, :]; init = 0.0) > 0 for d in runs) ||
-                 (!isnothing(glorys) && maximum(glorys.area[r, :]; init = 0.0) > 0)
+                 (!isnothing(glorys) && maximum(glorys.area[r, :]; init = 0.0) > 0) ||
+                 any(maximum(cdrs[k].observed_area[r, :]; init = 0.0) > 0 for k in cdr_shown)
     shown = filter(has_ice, 1:R)
     isempty(shown) && (@warn "No sea ice in any region of $set"; continue)
     n = length(shown)
@@ -80,12 +87,14 @@ for set in region_set_names(validation)
                 end
             end
             if cdr
-                k = findfirst(!isnothing, cdrs)
-                if !isnothing(k)
+                for k in cdr_shown   # grey if one series; in the run's colour, on its columns, if they differ
                     c = cdrs[k]
+                    one_series = length(cdr_shown) == 1
                     scatterlines!(ax, day_axis(c.dates .+ Hour(12)),
                                   value((; area = c.observed_area, extent = c.observed_extent))[r, :];
-                                  color = :gray50, markersize = 5, label = "NOAA/NSIDC CDR")
+                                  color = one_series ? :gray50 : run_colors[k], marker = one_series ? :circle : :diamond,
+                                  linestyle = one_series ? :solid : :dashdot, markersize = 5,
+                                  label = one_series ? "NOAA/NSIDC CDR" : "NOAA/NSIDC CDR on $(runs[k].experiment)'s columns")
                 end
             end
             if !isnothing(glorys)
@@ -98,6 +107,8 @@ for set in region_set_names(validation)
             # threshold, or a thickness where GLORYS has no ice): say so instead of an empty 0–10 axis
             drawn = [value(d)[r, :] for d in runs]
             isnothing(glorys) || push!(drawn, value(glorys)[r, :])
+            cdr && foreach(k -> push!(drawn, value((; area = cdrs[k].observed_area, extent = cdrs[k].observed_extent))[r, :]),
+                           cdr_shown)
             if !any(any(isfinite, v) for v in drawn)
                 xlims!(ax, day_axis([first_day, last_day])...)
                 hideydecorations!(ax; grid = false)

@@ -7,7 +7,7 @@
 # each region set of validation.toml (e.g. _pan, _tsar), to `diagnostics_dir` (paths.toml; by default output_dir):
 #   sea_ice_<set>.jld2      every average (the first output, the initial state, is left out), with "dates", the start of
 #                           each averaging window
-#   sea_ice_cdr_<set>.jld2  the model's and the observed area and extent on the days of validation.toml [sea_ice]
+#   sea_ice_cdr_<set>.jld2  (written first) the model's and the observed area and extent on the days of validation.toml [sea_ice]
 #                           every_days, over the columns where the observation is valid (outside the pole hole and the
 #                           coasts); only for daily averages, and for the days the record has. Downloads the observed days
 #                           that are missing (validation/noaa_cdr.jl).
@@ -60,12 +60,6 @@ results = jldopen(sea_ice_output_file) do file
 end
 @info @sprintf("Sea ice of %d averages, %s to %s", length(averages), Date(first(dates)), Date(last(dates) + window))
 
-extra = (; times = times[averages], average_hours)
-for (s, regions) in enumerate(sets)
-    save_diagnostics(sea_ice_file(regions.set), [r[s] for r in results], regions, grid; dates,
-                     settings = sea_ice_file_settings(settings), extra...)
-end
-
 # ## Against the NOAA/NSIDC CDR, on the days of [sea_ice] every_days
 
 function compare_sea_ice_with_cdr()
@@ -112,5 +106,16 @@ function compare_sea_ice_with_cdr()
     end
 end
 
+# An earlier comparison is not kept: it may have other days or another threshold
+foreach(regions -> rm(sea_ice_cdr_file(regions.set); force = true), sets)
 haskey(validation["datasets"], "NOAA_CDR") ? compare_sea_ice_with_cdr() :
                                              @info "No [datasets.NOAA_CDR] in validation.toml: no comparison with it"
+
+# ## The run's statistics, written last: analysis/compare_with_validation.jl takes them as the sign that this script
+# finished, so a comparison that failed (an error in a download) is done again next time
+
+extra = (; times = times[averages], average_hours)
+for (s, regions) in enumerate(sets)
+    save_diagnostics(sea_ice_file(regions.set), [r[s] for r in results], regions, grid; dates,
+                     settings = sea_ice_file_settings(settings), extra...)
+end
