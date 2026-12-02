@@ -52,11 +52,21 @@ function udash_file(year)
 end
 
 # Download `url` to `path` from a server that answers with HTTP 503 while it loads the file from tape: ask again every
-# `wait` seconds until the file comes. Any other answer (a missing file, 404) is an error at once
-function download_from_tape(url, path; wait = 30, attempts = 120)
+# `wait` seconds until the file comes. A request that fails without an answer (a timeout, a dropped connection) is
+# tried again up to `retries` times in a row; any other answer (a missing file, 404) is an error at once
+function download_from_tape(url, path; wait = 30, attempts = 120, retries = 5)
+    failures = 0
     for attempt in 1:attempts
         response = Downloads.request(url; output = path * ".part", throw = false)
-        response isa Downloads.Response || (rm(path * ".part"; force = true); throw(response))
+        if !(response isa Downloads.Response)
+            rm(path * ".part"; force = true)
+            failures += 1
+            failures > retries && throw(response)
+            @warn "$(basename(url)): $(response.message); trying again in $wait s ($failures of $retries)"
+            sleep(wait)
+            continue
+        end
+        failures = 0
         if response.status == 200
             mv(path * ".part", path; force = true)
             return path
