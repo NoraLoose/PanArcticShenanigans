@@ -6,7 +6,8 @@
 # <validation_dir>/<dataset>/raw                              downloads and copies of the dataset
 # <validation_dir>/<dataset>/<family>/<set>/regions.jld2      the dataset's regions of a region set, and the settings
 # <validation_dir>/<dataset>/<family>/<set>/<period>.jld2     its diagnostics over one period (a day, a month, a decade...)
-# with <family> a family of diagnostics (diagnostics/): ocean_content, ts_profiles.
+# with <family> a family of diagnostics (diagnostics/): ocean_content, ts_profiles, sea_ice (GLORYS's always from its daily
+# means, in GLORYS/sea_ice, whatever [datasets.GLORYS] means is).
 
 using TOML
 using Dates: Dates, Date, DateTime, Day, Month, firstdayofmonth
@@ -32,6 +33,14 @@ function content_settings(validation)
               reference_salinity    = Float64(settings["reference_salinity"]),
               depth_bounds          = vcat(Float64.(settings["depth_bounds"]), Inf))   # Inf: the whole water column
 end
+
+# Sea ice (diagnostics/sea_ice.jl): the same settings for runs and datasets
+sea_ice_settings(validation) = (; extent_threshold = Float64(validation["sea_ice"]["extent_threshold"]))
+
+# The days compared with the sea-ice datasets: among `days`, every `every_days`-th calendar day counted from 2000-01-01
+# (validation.toml [sea_ice]), so that runs over overlapping periods share them
+sea_ice_days(days) = filter(d -> mod(Dates.value(d - Date(2000, 1, 1)), Int(validation["sea_ice"]["every_days"])) == 0,
+                            Date.(days))
 
 # The region sets (diagnostics/regions.jl) of every regional diagnostic
 region_set_names(validation) = String.(validation["region_sets"])

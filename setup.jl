@@ -59,8 +59,8 @@ else
 end
 
 # Bottom cells ([grid] bottom): "partial" (default) cuts the bottom cell at the sea floor; "full" uses whole cells
-# (the sea floor moves to the nearest cell face). With partial cells, [grid] partial_cell_fix (panarctic.jl) removes
-# the bottom jets they otherwise allow (Oceananigans issue #6532).
+# (the sea floor moves to the nearest cell face). The bottom jets that partial cells allowed (Oceananigans issue #6532)
+# are fixed in Oceananigans since #6538.
 bottom_kind = get(config["grid"], "bottom", "partial")
 bottom_kind in ("partial", "full") || error("[grid] bottom must be \"partial\" or \"full\", not \"$bottom_kind\"")
 Bottom = bottom_kind == "full" ? GridFittedBottom : PartialCellBottom
