@@ -7,7 +7,8 @@
 #       (the period of the mean profiles; by default all of the runs' days)
 #
 # Runs only the steps whose results are missing or out of date, each with its own script (which can also be run alone):
-#   1. the validation datasets' contents and profiles, if not there yet (analysis/validation_diagnostics.jl WOA23)
+#   1. the validation datasets' contents and profiles, if not there yet (analysis/validation_diagnostics.jl WOA23, TSAR,
+#      and UDASH for the run's years within validation.toml's)
 #   2. GLORYS on the run's days: contents and profiles (of its daily or monthly means, validation.toml), sea ice (on the
 #      days of [sea_ice] every_days) and transports (analysis/validation_diagnostics.jl GLORYS --run)
 #   3. the run's contents and profiles, if missing or older than its output (analysis/ocean_diagnostics.jl), and its sea
@@ -62,7 +63,8 @@ end
 
 set_names = region_set_names(validation)
 run_days  = Date(config["time"]["start_date"]):Day(1):Date(DateTime(config["time"]["end_date"]) - Millisecond(1))
-has(dataset, set, period) = all(isfile(period_file(dataset, family, set, period)) for family in ("ocean_content", "ts_profiles"))
+has(dataset, set, period; families = ("ocean_content", "ts_profiles")) =
+    all(isfile(period_file(dataset, family, set, period)) for family in families)
 
 # Sea ice: files computed with another extent threshold (validation.toml [sea_ice]) are out of date, the run's as well as
 # GLORYS's (whose day files are then deleted and computed again by save_dataset_regions)
@@ -74,6 +76,15 @@ stored_extent_threshold(path) = isfile(path) ? jldopen(f -> haskey(f, "extent_th
 haskey(validation["datasets"], "WOA23") &&
     !all(has("WOA23", set, decade) for set in set_names, decade in keys(dataset_options("WOA23")["decades"])) &&
     step("WOA23 climatologies", "analysis/validation_diagnostics.jl", "WOA23")
+haskey(validation["datasets"], "TSAR") && "TSAR" in set_names && isempty(period_files("TSAR", "ts_profiles", "TSAR")) &&
+    step("TSAR observed profiles", "analysis/validation_diagnostics.jl", "TSAR")
+
+# UDASH: the run's years within validation.toml's (UDASH ends in 2015)
+udash_years = haskey(validation["datasets"], "UDASH") ?
+              filter(in(first(dataset_options("UDASH")["years"]):last(dataset_options("UDASH")["years"])),
+                     unique(year.(run_days))) : Int[]
+!isempty(udash_years) && !all(has("UDASH", set, y; families = ("ts_profiles",)) for set in set_names, y in udash_years) &&
+    step("UDASH profiles of the run's years", "analysis/validation_diagnostics.jl", "UDASH", "--run", config_file)
 
 # 2. GLORYS on the run's days
 glorys_done = all(has(glorys_folder(), set, glorys_period_name(p))
