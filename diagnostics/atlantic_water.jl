@@ -6,16 +6,19 @@
 # In each column (depths positive down, from the cells' thicknesses Δzᶜᶜᶜ, as in ocean_content.jl):
 #   core_temperature, core_salinity, core_depth
 #                 the temperature maximum among the cells whose centres lie between core_min_depth and core_max_depth
-#                 (100 and 1500 m), refined by a parabola through the warmest cell and its neighbours; S interpolated
-#                 linearly to that depth. NaN where the column has no cell in that range (shelves shallower than it)
+#                 (100 and 1500 m), refined by a parabola through the warmest cell and its neighbours when the fitted
+#                 maximum lies inside the layer (between the bounds below); S interpolated linearly to that depth. NaN
+#                 where the column has no cell in that range (shelves shallower than it)
 #   upper_depth, lower_depth
 #                 the aw_threshold (0 °C) crossings above and below the core, linear between cell centres: the AW
 #                 layer's bounds; 0 where the column is warmer than the threshold up to the surface (Nordic Seas), the
 #                 bottom where it is down to the sea floor
 #   thickness     lower_depth − upper_depth                                                     m
 #   heat          ρ₀ cₚ ∫ (T − aw_threshold) dz between the bounds, over the parts of the cells between them, warmer
-#                 cells only                                                                    J/m²
-#   has_aw        the core is warmer than aw_threshold. Bounds and thickness are NaN, heat 0, in a column without AW
+#                 cells only: the heat of the AW layer alone, where ocean_content.jl's heat content covers the
+#                 whole column, cold water included                                             J/m²
+#   has_aw        the warmest cell in the range is warmer than aw_threshold. Bounds and thickness are NaN, heat 0, and
+#                 the core that cell's values (not refined), in a column without AW
 #   ocean         the column has at least one wet cell (shelves and the coast included)
 #
 # For each region (atlantic_water_statistics), over the ocean columns of its mask:
@@ -102,24 +105,8 @@ function column_atlantic_water(top, Δ, T, S, θ₀, min_depth, max_depth, ρ₀
     kc == 0 && return nothing
     core_depth, core_temperature = centre(kc), T[kc]
 
-    # ... refined by the parabola through it and its neighbours, when that has its maximum between them and in the range
-    if 1 < kc < K
-        d₁, d₂, d₃ = centre(kc - 1), centre(kc), centre(kc + 1)
-        T₁, T₂, T₃ = T[kc - 1], T[kc], T[kc + 1]
-        D = (d₁ - d₂) * (d₁ - d₃) * (d₂ - d₃)
-        a = (d₃ * (T₂ - T₁) + d₂ * (T₁ - T₃) + d₁ * (T₃ - T₂)) / D
-        b = (d₃^2 * (T₁ - T₂) + d₂^2 * (T₃ - T₁) + d₁^2 * (T₂ - T₃)) / D
-        if a < 0
-            dᵥ = -b / 2a
-            if max(d₁, min_depth) ≤ dᵥ ≤ min(d₃, max_depth)
-                core_depth, core_temperature = dᵥ, T₂ + a * (dᵥ^2 - d₂^2) + b * (dᵥ - d₂)
-            end
-        end
-    end
-    core_salinity = interpolate_to_depth(top, Δ, S, core_depth)
-
-    core_temperature > θ₀ || return (; core_temperature, core_salinity, core_depth, upper_depth = NaN, lower_depth = NaN,
-                                      thickness = NaN, heat = 0.0, has_aw = false)
+    T[kc] > θ₀ || return (; core_temperature, core_salinity = S[kc], core_depth, upper_depth = NaN, lower_depth = NaN,
+                            thickness = NaN, heat = 0.0, has_aw = false)
 
     # The threshold's crossings above and below the core, between cell centres; the surface or the bottom without one
     upper_depth = 0.0
@@ -136,6 +123,23 @@ function column_atlantic_water(top, Δ, T, S, θ₀, min_depth, max_depth, ρ₀
             break
         end
     end
+
+    # ... refined by the parabola through it and its neighbours, when that has its maximum between them, in the range
+    # and inside the layer (with uneven cell thicknesses the fitted maximum can otherwise fall outside the bounds)
+    if 1 < kc < K
+        d₁, d₂, d₃ = centre(kc - 1), centre(kc), centre(kc + 1)
+        T₁, T₂, T₃ = T[kc - 1], T[kc], T[kc + 1]
+        D = (d₁ - d₂) * (d₁ - d₃) * (d₂ - d₃)
+        a = (d₃ * (T₂ - T₁) + d₂ * (T₁ - T₃) + d₁ * (T₃ - T₂)) / D
+        b = (d₃^2 * (T₁ - T₂) + d₂^2 * (T₃ - T₁) + d₁^2 * (T₂ - T₃)) / D
+        if a < 0
+            dᵥ = -b / 2a
+            if max(d₁, min_depth, upper_depth) ≤ dᵥ ≤ min(d₃, max_depth, lower_depth)
+                core_depth, core_temperature = dᵥ, T₂ + a * (dᵥ^2 - d₂^2) + b * (dᵥ - d₂)
+            end
+        end
+    end
+    core_salinity = interpolate_to_depth(top, Δ, S, core_depth)
 
     # Heat relative to θ₀ of the parts of the cells between the bounds
     heat = 0.0
@@ -199,6 +203,8 @@ function atlantic_water(grid, T, S, regions; settings...)
     return atlantic_water_statistics(area, columns, regions), columns
 end
 
-# The settings written with the diagnostics (a file made with others is out of date)
-atlantic_water_file_settings(; aw_threshold = 0, core_min_depth = 100, core_max_depth = 1500, _...) =
-    (; aw_threshold = Float64(aw_threshold), core_min_depth = Float64(core_min_depth), core_max_depth = Float64(core_max_depth))
+# The settings written with the diagnostics (a file made with others is out of date); ρ₀ and cₚ scale the heat
+atlantic_water_file_settings(; aw_threshold = 0, core_min_depth = 100, core_max_depth = 1500,
+                             reference_density = default_reference_density, heat_capacity = default_heat_capacity, _...) =
+    (; aw_threshold = Float64(aw_threshold), core_min_depth = Float64(core_min_depth), core_max_depth = Float64(core_max_depth),
+       reference_density = Float64(reference_density), heat_capacity = Float64(heat_capacity))
