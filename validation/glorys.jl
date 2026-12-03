@@ -107,9 +107,11 @@ function glorys_ocean_diagnostics!(days; settings, set_names)
     sets   = [region_masks(grid; set, within) for set in set_names]
     @info @sprintf("GLORYS, %s means: %d × %d columns, %d levels; %d columns in the model domain", glorys_means(),
                    size(grid)[1:2]..., length(levels), count(within))
+    # The level interfaces are stored with the settings, so that days computed on other levels are not reused
+    level_interfaces = collect(znodes(grid.underlying_grid, Face()))
     for regions in sets, family in ocean_families
         save_dataset_regions(folder, family, regions, grid; level_depths = reverse(depths),
-                             settings = family_file_settings(family, settings))
+                             settings = (; family_file_settings(family, settings)..., level_interfaces))
     end
 
     T, S = CenterField(grid), CenterField(grid)
