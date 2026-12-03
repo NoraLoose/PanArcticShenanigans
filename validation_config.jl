@@ -79,9 +79,9 @@ period_files(dataset, family, set) =
 using SHA: sha1
 using JLD2: jldopen
 
-# Raised when the way the transports are computed changes (2: each face counted once where two segments meet, #52), so
-# that GLORYS's transports computed before are not reused
-const transport_method = 2
+# Raised when the way the transports are computed changes (2: each face counted once where two segments meet, #52;
+# 3: GLORYS's level centres at its depths, patch 168), so that GLORYS's transports computed before are not reused
+const transport_method = 3
 
 function glorys_transport_dir(config)
     sections   = transport_sections(config)
