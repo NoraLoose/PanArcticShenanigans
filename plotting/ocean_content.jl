@@ -14,11 +14,14 @@
 #       (seasonal for the decades without monthly ones). The regions of the different grids differ slightly in volume
 #       (coasts, sea floor), so their contents differ by an offset as well.
 # A dataset without contents for the set, or for the runs' days, is left out (with a warning).
+# With --anomaly: each run and GLORYS as the change from its first value (the run's first average, GLORYS's first day),
+# which removes the offsets between grids; WOA23 is left out. Files <name>_anomaly_<set>.png.
 #
 #   julia +1.13 --project=. analysis/ocean_diagnostics.jl [config.toml]
 #   julia +1.13 --project=. plotting/ocean_content.jl [config.toml]
 #   julia +1.13 --project=. plotting/ocean_content.jl config_a.toml config_b.toml ...   (several runs)
 #   julia +1.13 --project=. plotting/ocean_content.jl config_a.toml config_b.toml --colors red,royalblue
+#   julia +1.13 --project=. plotting/ocean_content.jl config_a.toml config_b.toml --anomaly
 #
 # The time axis is days since the earliest start (see plotting/runs.jl for the runs and colours).
 
@@ -26,6 +29,9 @@ include("runs.jl")
 
 content_depth = Inf   # heat and salt content from the surface down to this depth (m): one of validation.toml's
                       # depth_bounds, or Inf for the whole water column
+
+content_anomaly = "--anomaly" in ARGS
+content_from_first(v) = content_anomaly ? v .- v[:, 1] : v   # (region, time)
 
 settings_of(d) = (d.reference_temperature, d.reference_salinity, d.depth_bounds)
 
@@ -56,8 +62,8 @@ for set in region_set_names(validation)
     isnothing(glorys) || (glorys = merge(glorys, (; (name => getfield(first(glorys_periods), name)
         for name in (:reference_temperature, :reference_salinity, :reference_density, :heat_capacity, :regions_area))...)))
     isnothing(glorys) && @warn "No GLORYS contents ($set) for the runs' days: analysis/validation_diagnostics.jl GLORYS --run <config>"
-    woa = something(read_dataset("WOA23", "ocean_content", set; same_settings), [])
-    isempty(woa) && @warn "No WOA23 contents ($set): analysis/validation_diagnostics.jl WOA23"
+    woa = content_anomaly ? [] : something(read_dataset("WOA23", "ocean_content", set; same_settings), [])
+    content_anomaly || isempty(woa) && @warn "No WOA23 contents ($set): analysis/validation_diagnostics.jl WOA23"
 
     bound(d) = findfirst(==(content_depth), d.depth_bounds)
     isnothing(bound(run)) && error("content_depth = $content_depth is not one of the depth bounds $(run.depth_bounds)")
@@ -95,22 +101,22 @@ for set in region_set_names(validation)
                               color = woa_colors[k], linewidth = 3, label = woa_label(d))
             end
             for (k, run) in enumerate(runs)
-                lines!(ax, days(run.dates .+ run.window / 2), value(run)[r, :]; color = run_colors[k],
+                lines!(ax, days(run.dates .+ run.window / 2), content_from_first(value(run))[r, :]; color = run_colors[k],
                        label = length(runs) == 1 ? "model" : run.experiment)
             end
             if !isnothing(glorys) && glorys_means() == "monthly"   # a step over each month, within the runs' days
-                linesegments!(ax, [Point2f(days(t), v) for (d, v) in zip(glorys.dates, value(glorys)[r, :])
+                linesegments!(ax, [Point2f(days(t), v) for (d, v) in zip(glorys.dates, content_from_first(value(glorys))[r, :])
                                    for t in (max(d, first_day), min(d + Month(1), last_day))];
                               color = :black, linewidth = 2, label = "GLORYS (monthly)")
             elseif !isnothing(glorys)
-                scatterlines!(ax, days(glorys.dates .+ Hour(12)), value(glorys)[r, :]; color = :black, markersize = 5,
+                scatterlines!(ax, days(glorys.dates .+ Hour(12)), content_from_first(value(glorys))[r, :]; color = :black, markersize = 5,
                               label = "GLORYS")
             end
             r == 1 && (first_ax = ax)
         end
         legend_below!(fig, first_ax, cld(R, columns(R)))
-        heading!(fig, uppercasefirst(label), "$title · $set regions")
-        file = joinpath(figures, "$(name)_$(lowercase(set)).png")
+        heading!(fig, uppercasefirst(content_anomaly ? "change in $label from the first day" : label), "$title · $set regions")
+        file = joinpath(figures, "$(name)$(content_anomaly ? "_anomaly" : "")_$(lowercase(set)).png")
         save(file, fig)
         @info "Wrote $file"
     end
