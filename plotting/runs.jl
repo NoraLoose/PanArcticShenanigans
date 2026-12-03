@@ -89,5 +89,16 @@ end
 # Each run's span (its first average's start to its last one's end), and that of all runs
 run_spans(runs) = [(minimum(r.dates), maximum(r.dates) + r.window) for r in runs]
 
+# A figure's heading: what it shows, and below it in smaller grey type the runs and the region set
+function heading!(fig, what, details)
+    Label(fig[-1, :], what; fontsize = 18, font = :bold)
+    Label(fig[0, :], details; fontsize = 12, color = :gray35)
+    return nothing
+end
+
+# A figure's legend below its `rows` rows of panels, from the panel `ax` (one that has every series)
+legend_below!(fig, ax, rows) = Legend(fig[rows + 1, :], ax; orientation = :horizontal, merge = true, unique = true,
+                                      framevisible = false, labelsize = 11, nbanks = 2)
+
 woa_colors = Makie.wong_colors()[[1, 3, 4, 6, 2, 5]]
 woa_label(d) = "WOA23 $(first(d.years))–$(last(d.years))" * (d.monthly ? "" : " (seasonal)")
