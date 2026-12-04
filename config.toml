@@ -24,8 +24,8 @@ air_sea_fluxes = "similarity"   # turbulent air–sea fluxes: "similarity" (Nume
 [sea_ice]
 air_ice_fluxes = "similarity"   # turbulent air–ice fluxes: "similarity" or "core" (constant coefficients, air_ice_transfer_coefficient,
                                 # 1.63e-3 by default)
-# Other [sea_ice] settings (salinity, ice–ocean drag, P*, EVP, conductivities, albedo) are listed in panarctic.jl; their
-# defaults are NumericalEarth's and ClimaSeaIce's.
+# Other [sea_ice] settings (salinity, ice–ocean drag, P*, EVP, conductivities, albedo, and LIM2's lead closing and
+# ice–ocean heat flux) are listed in panarctic.jl; their defaults are NumericalEarth's and ClimaSeaIce's.
 
 [time]
 start_date = 1993-01-01   # initial condition (GLORYS); the run starts at 00:00 on this date

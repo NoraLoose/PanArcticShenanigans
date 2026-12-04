@@ -144,6 +144,22 @@ sea_ice = nested_sea_ice_simulation(ocean, dataset; dates = (start_date, end_dat
                                     advection = IncrementalRemapping(), timestepper = :ForwardEuler,
                                     ice_salinity, dynamics, conductivity = Float64(ice_conductivity), snow_kw...)
 
+# Two LIM2 options (sea_ice_lim2.jl), off by default:
+#   [sea_ice] lead_closing_thickness       m: the thickness of new ice in the rule that closes leads on freezing (default:
+#                                          ClimaSeaIce's consolidation thickness, 0.05 m; LIM2's hiccrit 0.3 m)
+#   [sea_ice] ice_ocean_heat_flux = "lim2" LIM2's bulk ice–ocean heat flux ρ c_p 0.006 u★ (T − T_f), u★ from the ice–ocean
+#                                          slip, instead of NumericalEarth's three-equation flux ("three_equation")
+lead_closing_thickness = get(sea_ice_settings, "lead_closing_thickness", nothing)
+ice_ocean_heat_flux    = get(sea_ice_settings, "ice_ocean_heat_flux", "three_equation")
+ice_ocean_heat_flux in ("three_equation", "lim2") ||
+    error("[sea_ice] ice_ocean_heat_flux must be \"three_equation\" or \"lim2\", not \"$ice_ocean_heat_flux\"")
+(!isnothing(lead_closing_thickness) || ice_ocean_heat_flux == "lim2") && include("sea_ice_lim2.jl")
+
+if !isnothing(lead_closing_thickness)
+    sea_ice = with_lead_closing_thickness(sea_ice, lead_closing_thickness)
+    @info "Lead closing: new ice $(lead_closing_thickness) m thick (consolidation thickness unchanged)"
+end
+
 # nested_sea_ice_simulation sets the GLORYS NaN (land, open water) to zero. Also make the concentration lie in
 # [0, 1], and thickness and concentration either both zero or both positive.
 h = Array(interior(sea_ice.model.ice_thickness))
@@ -211,6 +227,7 @@ air_ice_fluxes in ("similarity", "core") || error("[sea_ice] air_ice_fluxes must
 air_ice_transfer_coefficient = Float64(get(sea_ice_settings, "air_ice_transfer_coefficient", 1.63e-3))
 
 interface_kw = (;)   # the flux formulations for EarthSystemModel; empty: NumericalEarth's defaults
+ice_ocean_heat_flux == "lim2" && (interface_kw = merge(interface_kw, (; sea_ice_ocean_heat_flux = lim2_heat_flux(sea_ice, child))))
 if air_sea_fluxes == "core"
     core_ocean_fluxes = CoefficientBasedFluxes(eltype(child.grid);
                                                transfer_coefficients = LargeYeagerTransferCoefficients(eltype(child.grid)),
