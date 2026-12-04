@@ -51,7 +51,8 @@ for (row, quantity) in enumerate(quantities), (col, name) in enumerate(section_n
     end
     row == 1 && col == 1 && axislegend(ax; position = :lb, framevisible = false)
 end
-Label(fig[0, :], "$experiment: transports into the Arctic"; fontsize = 18)
+Label(fig[-1, :], "Transports into the Arctic"; fontsize = 18, font = :bold)
+Label(fig[0, :], experiment; fontsize = 12, color = :gray35)
 
 file = joinpath(figure_dir, "gateway_transports.png")
 save(file, fig)

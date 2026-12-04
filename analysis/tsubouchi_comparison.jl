@@ -219,8 +219,9 @@ for (row, quantity) in enumerate(quantities), (col, (code, name, label)) in enum
                                        markersize = 5, label = "GLORYS")
     row == 1 && col == 1 && axislegend(ax; position = :lb, framevisible = false, unique = true, labelsize = 10)
 end
-Label(fig[0, :], "$experiment: transports into the Arctic against Tsubouchi et al. (2018); " *
-                 "heat and freshwater relative to their monthly boundary-mean θ and S"; fontsize = 16)
+Label(fig[-1, :], "Transports into the Arctic against Tsubouchi et al. (2018)"; fontsize = 18, font = :bold)
+Label(fig[0, :], "$experiment · heat and freshwater relative to their monthly boundary-mean θ and S";
+      fontsize = 12, color = :gray35)
 
 file = joinpath(figure_dir, "tsubouchi_comparison.png")
 save(file, fig)

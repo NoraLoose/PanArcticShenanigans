@@ -72,7 +72,8 @@ for set in region_set_names(validation)
     n = length(shown)
 
     function draw(name, label, value; cdr = false, upper = nothing)
-        fig = Figure(size = figure_size(n))
+        fig = Figure(size = figure_size(n) .+ (0, 90))
+        first_ax = nothing
         for (p, r) in enumerate(shown)
             ax = Axis(panel(fig, p, n); title = "$(codes[r])  $(region_names[r])", xlabel = "days since $(Date(start))")
             for (k, d) in enumerate(runs)
@@ -114,9 +115,10 @@ for set in region_set_names(validation)
                 hideydecorations!(ax; grid = false)
                 text!(ax, 0.5, 0.5; text = "no ice", space = :relative, align = (:center, :center), color = :gray40)
             end
-            p == 1 && axislegend(ax; position = :lb, framevisible = false, merge = true, labelsize = 10)
+            p == 1 && (first_ax = ax)
         end
-        Label(fig[0, :], "$title, $set regions: $label"; fontsize = 18)
+        legend_below!(fig, first_ax, cld(n, columns(n)))
+        heading!(fig, uppercasefirst(label), "$title · $set regions")
         file = joinpath(figures, "sea_ice_$(name)_$(lowercase(set)).png")
         save(file, fig)
         @info "Wrote $file"
