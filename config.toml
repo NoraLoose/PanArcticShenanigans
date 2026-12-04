@@ -16,6 +16,10 @@ depth      = 5000   # maximum depth (m)
 bathymetry       = "GEBCO2026"   # "GEBCO2026" (15″, with IBCAO), "ETOPO" (ETOPO 2022, 60″) or "GLORYS" (GLORYS's own sea floor)
 bottom           = "partial"     # "partial": bottom cells cut at the sea floor; "full": whole cells
 
+[ocean]
+closure = "CATKE"   # vertical mixing: "CATKE" or "NEMO" (NEMO's TKE scheme, as in GLORYS12; see panarctic.jl for its options)
+# nemo_parameters = "glorys12"   # with closure = "NEMO": "reference" (the default, NEMO 3.6–4.x namelist) or "glorys12"
+
 [time]
 start_date = 1993-01-01   # initial condition (GLORYS); the run starts at 00:00 on this date
 end_date   = 1993-01-06   # the run ends at 00:00 on this date; for short tests a date and time, e.g. 1993-01-01T03:00

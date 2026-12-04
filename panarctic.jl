@@ -40,6 +40,32 @@ using NumericalEarth.EarthSystemModels: reference_density, heat_capacity
 # The child grid is a copy of `grid` with Open sides and the blended bathymetry: use child.grid below.
 
 bc = config["boundaries"]
+
+# Vertical mixing ([ocean] closure): "CATKE" (the default) or "NEMO", the base scheme of NEMO's TKE closure (zdftke.F90;
+# no Langmuir or TKE-penetration terms, which NEMO switches off under sea ice), as GLORYS12 runs it. The closure is in
+# nemo_tke_vertical_diffusivity.jl, its parameter sets in nemo_tke_presets.jl. With "NEMO":
+#   nemo_parameters = "reference"       "reference" (NEMO 3.6–4.x reference namelist) or "glorys12" (the defaults of the
+#                                       NEMO 3.1 TKE code GLORYS12 runs: surface TKE 3.75 u★², surface mixing length
+#                                       0.4 m, background viscosity and diffusivity 1e-4 and 1e-5 m²/s)
+#   nemo_surface_tke                    surface TKE = this × u★² (rn_ebb; default: the preset's, 67.83 or 3.75)
+#   nemo_convective_diffusivity = 100   tracer diffusivity (m²/s) where N² < 0 (rn_evd; 0 = off)
+ocean_settings = get(config, "ocean", Dict{String, Any}())
+closure_name = get(ocean_settings, "closure", "CATKE")
+closure_name in ("CATKE", "NEMO") || error("[ocean] closure must be \"CATKE\" or \"NEMO\", not \"$closure_name\"")
+closure_name == "NEMO" && include("nemo_tke_presets.jl")   # on its own line: loads the closure into Oceananigans first
+closure = if closure_name == "CATKE"
+    CATKEVerticalDiffusivity()
+else
+    nemo_parameters = get(ocean_settings, "nemo_parameters", "reference")
+    nemo_preset_surface_tke = get(nemo_tke_preset(nemo_parameters).tke_equation, :Cᵉᵇ, 67.83)   # also checks the name
+    nemo_surface_tke = Float64(get(ocean_settings, "nemo_surface_tke", nemo_preset_surface_tke))
+    nemo_convective_diffusivity = Float64(get(ocean_settings, "nemo_convective_diffusivity", 100.0))
+    @info "Vertical mixing: NEMO's TKE scheme, $nemo_parameters parameters (surface TKE $nemo_surface_tke u★², " *
+          "convective diffusivity $nemo_convective_diffusivity m²/s)"
+    nemo_tke_closure(nemo_parameters; κᵉᵛᵈ = nemo_convective_diffusivity, Cᵉᵇ = nemo_surface_tke)
+end
+closure_name == "CATKE" && @info "Vertical mixing: CATKE"
+
 Δt = config["time"]["dt_minutes"] * minutes
 time_discretization = AdaptiveVerticallyImplicitDiscretization(cfl=0.5)
 net_inflow = net_inflow_setting(bc)
@@ -61,7 +87,7 @@ ocean = nested_ocean_simulation(grid, dataset;
                                 free_surface = SplitExplicitFreeSurface(grid; cfl = 0.7, fixed_Δt = Δt),
                                 momentum_advection = WENOVectorInvariant(; order=5, time_discretization),
                                 tracer_advection = WENO(; order=7, time_discretization, minimum_buffer_upwind_order=1),
-                                closure = CATKEVerticalDiffusivity())
+                                closure)
 
 child = ocean.model.child   # the regional ocean model; ocean.model also holds the GLORYS parent
 
