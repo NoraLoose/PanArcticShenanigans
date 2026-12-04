@@ -168,8 +168,10 @@ if net_inflow isa Ref
                               tendency = get(bc, "follow_glorys_tendency", false))
 end
 
-# Transports through the open sides, mean η against GLORYS's, the volume budget and the fastest point (monitor.jl)
-monitor_hours > 0 && add_monitor!(simulation, child, output_dir, parent_η; schedule = TimeInterval(monitor_hours * hours))
+# Transports through the open sides, mean η against GLORYS's, the volume budget, the fastest point and the Courant
+# numbers of the ocean and the sea ice (monitor.jl)
+monitor = monitor_hours > 0 ?
+    add_monitor!(simulation, child, output_dir, parent_η; sea_ice, schedule = TimeInterval(monitor_hours * hours)) : nothing
 
 # ## Output: time averages and checkpoints
 #
@@ -225,4 +227,11 @@ simulation.output_writers[:checkpointer] = Checkpointer(coupled_model;
 # GPU arrays (small boundary rows, so this is cheap).
 restart && CUDA.@allowscalar set!(simulation; checkpoint = :latest)
 
-run!(simulation)
+# At the end, also when the run stops early: the largest Courant numbers and the time step they suggest (monitor.jl),
+# with the monitor and output intervals on whole time steps
+try
+    run!(simulation)
+finally
+    isnothing(monitor) ||
+        report_courant(monitor, Δt; interval_minutes = gcd(round(Int, 60monitor_hours), round(Int, 60output["average_hours"])))
+end
