@@ -43,6 +43,8 @@ Vertical mixing is CATKE by default. `[ocean] closure = "NEMO"` uses NEMO's TKE 
 
 The turbulent air–sea and air–ice fluxes are NumericalEarth's (Monin–Obukhov similarity) by default; `[ocean] air_sea_fluxes = "core"` and `[sea_ice] air_ice_fluxes = "core"` use the CORE bulk formulae of Large & Yeager instead, as GLORYS12 and OMIP-2 do (see `panarctic.jl`).
 
+The sea ice's salinity, ice–ocean drag, compressive strength, EVP settings, conductivities and albedo can be set in `[sea_ice]`; the defaults are NumericalEarth's and ClimaSeaIce's, and `panarctic.jl` lists GLORYS12's LIM2 values next to them.
+
 Each run has an experiment name (`experiment` in the config). Its output goes to `output_dir/<experiment>/` (default `output/test/`, relative to where you run), together with copies of the config file that ran it and of its folders (`config.toml`, `paths.toml`, replaced by each run of the experiment): time averages (daily by default) of the 3D ocean (T, S, u, v), the free surface and the sea ice (`arctic_ocean.jld2`, `arctic_sea_ice.jld2`), and checkpoints of the full model state (`arctic_checkpoint*.jld2`). The averaging and checkpoint intervals are set in `[output]` in the config.
 
 To continue a run from its latest checkpoint, set `restart = true` and run again with the same experiment name. The run still ends at `end_date`.

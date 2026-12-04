@@ -24,7 +24,11 @@ cp(joinpath(@__DIR__, "sections.toml"), joinpath(output_dir, "sections.toml"); f
 using Oceananigans.BoundaryConditions: ObliqueRadiation, TracerReservoir
 using Oceananigans.ImmersedBoundaries: immersed_inactive_node
 using Printf
-using ClimaSeaIce: IncrementalRemapping
+using ClimaSeaIce: IncrementalRemapping, snow_slab_thermodynamics, PrescribedTemperature
+using ClimaSeaIce.Rheologies: ElastoViscoPlasticRheology
+using ClimaSeaIce.SeaIceDynamics: SplitExplicitSolver
+using NumericalEarth.SeaIces: sea_ice_dynamics
+using NumericalEarth.Radiations: SeaIceAlbedo, SurfaceRadiationProperties
 using NumericalEarth.EarthSystemModels: reference_density, heat_capacity
 using NumericalEarth.EarthSystemModels.InterfaceComputations: LargeYeagerTransferCoefficients
 
@@ -101,8 +105,44 @@ child = ocean.model.child   # the regional ocean model; ocean.model also holds t
 # the thickness h = volume / area stays bounded where the concentration is small; it needs forward-Euler steps
 # (the NumericalEarth default) and an ice Courant number below one. WENO advected h and ℵ separately and inflated
 # h to hundreds of metres in nearly ice-free cells (#29).
+#
+# [sea_ice] settings, each with NumericalEarth's or ClimaSeaIce's value as the default (GLORYS12's LIM2, ORCA-LIM, in
+# brackets where it differs; GLORYS12's own values are not published, these are LIM2's reference values):
+#   ice_salinity = 4                    salinity of sea ice, g/kg (6)
+#   ice_ocean_drag_coefficient = 5.5e-3 ice–ocean drag (5e-3)
+#   ice_compressive_strength = 27500    P*, N/m² (20 000)
+#   minimum_plastic_stress = 2e-9       the EVP's minimum deformation rate Δ, s⁻¹ (LIM2's creep limit 1e-8)
+#   evp_substeps = 150                  EVP substeps per time step
+#   ice_conductivity = 2                W m⁻¹ K⁻¹ (2.034)
+#   snow_conductivity = 0.31            W m⁻¹ K⁻¹ (0.22)
+#   albedo = "constant"                 0.7, or "ccsm3": NumericalEarth's SeaIceAlbedo (Briegleb et al. 2004), lower for
+#                                       melting ice and snow and for thin ice, closer to LIM2's state-dependent albedo
+ice_salinity               = get(sea_ice_settings, "ice_salinity", 4)
+ice_ocean_drag_coefficient = get(sea_ice_settings, "ice_ocean_drag_coefficient", 5.5e-3)
+ice_compressive_strength   = get(sea_ice_settings, "ice_compressive_strength", 27500)
+minimum_plastic_stress     = get(sea_ice_settings, "minimum_plastic_stress", 2e-9)
+evp_substeps               = get(sea_ice_settings, "evp_substeps", 150)
+ice_conductivity           = get(sea_ice_settings, "ice_conductivity", 2)
+snow_conductivity          = get(sea_ice_settings, "snow_conductivity", nothing)   # nothing: NumericalEarth's snow (0.31)
+albedo                     = get(sea_ice_settings, "albedo", "constant")
+albedo in ("constant", "ccsm3") || error("[sea_ice] albedo must be \"constant\" or \"ccsm3\", not \"$albedo\"")
+
+dynamics = sea_ice_dynamics(child.grid, ocean; sea_ice_ocean_drag_coefficient = ice_ocean_drag_coefficient,
+                            rheology = ElastoViscoPlasticRheology(; ice_compressive_strength, minimum_plastic_stress),
+                            solver = SplitExplicitSolver(child.grid; substeps = evp_substeps))
+
+# NumericalEarth's default snow (sea_ice_simulation.jl), with another conductivity
+snow_kw = isnothing(snow_conductivity) ? (;) :
+    (; snow_thermodynamics = snow_slab_thermodynamics(child.grid; conductivity = Float64(snow_conductivity),
+             top_heat_boundary_condition = PrescribedTemperature(Field{Center, Center, Nothing}(child.grid).data)))
+
+@info "Sea ice: salinity $ice_salinity, ice–ocean drag $ice_ocean_drag_coefficient, P* $ice_compressive_strength N/m², " *
+      "minimum Δ $minimum_plastic_stress s⁻¹, EVP substeps $evp_substeps, conductivity $ice_conductivity W/m/K (ice), " *
+      "$(something(snow_conductivity, 0.31)) W/m/K (snow), albedo $albedo"
+
 sea_ice = nested_sea_ice_simulation(ocean, dataset; dates = (start_date, end_date), dir_kw...,
-                                    advection = IncrementalRemapping(), timestepper = :ForwardEuler)
+                                    advection = IncrementalRemapping(), timestepper = :ForwardEuler,
+                                    ice_salinity, dynamics, conductivity = Float64(ice_conductivity), snow_kw...)
 
 # nested_sea_ice_simulation sets the GLORYS NaN (land, open water) to zero. Also make the concentration lie in
 # [0, 1], and thickness and concentration either both zero or both positive.
@@ -149,7 +189,10 @@ else
 end
 
 atmosphere    = JRA55PrescribedAtmosphere(arch; jra55..., dir_kw...)
-radiation     = JRA55PrescribedRadiation(arch; jra55..., dir_kw...)
+radiation_kw  = albedo == "constant" ? (;) :
+    (; sea_ice_surface = SurfaceRadiationProperties(SeaIceAlbedo(sea_ice.model.ice_thickness, sea_ice.model.snow_thickness,
+                                                                 sea_ice.model.ice_thermodynamics.top_surface_temperature), 1.0))
+radiation     = JRA55PrescribedRadiation(arch; jra55..., dir_kw..., radiation_kw...)
 land          = JRA55PrescribedLand(child.grid; jra55..., dir_kw...)
 
 # Turbulent air–sea and air–ice fluxes. The defaults are NumericalEarth's: Monin–Obukhov similarity, over open water with
