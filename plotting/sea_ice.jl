@@ -73,7 +73,7 @@ for set in region_set_names(validation)
     n = length(shown)
 
     function draw(name, label, value; cdr = false, upper = nothing)
-        fig = Figure(size = figure_size(n) .+ (0, 90))
+        fig = Figure(size = figure_size(n) .+ (0, 90), figure_padding = date_figure_padding)
         first_ax = nothing
         for (p, r) in enumerate(shown)
             ax = Axis(panel(fig, p, n); title = "$(codes[r])  $(region_names[r])",

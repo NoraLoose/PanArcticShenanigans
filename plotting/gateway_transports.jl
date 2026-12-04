@@ -41,7 +41,7 @@ isnothing(glorys) && @warn "No GLORYS transports for the run's days: analysis/va
 run_length = Dates.value(DateTime(config["time"]["end_date"]) - DateTime(start_date)) / 86_400_000   # days
 time_axis  = date_axis(start_date, 0, run_length)
 
-fig = Figure(size = (300 * length(section_names) + 100, 750))
+fig = Figure(size = (300 * length(section_names) + 100, 750), figure_padding = date_figure_padding)
 for (row, quantity) in enumerate(quantities), (col, name) in enumerate(section_names)
     key = "$(name)_$quantity"
     ax = Axis(fig[row, col]; xticks = time_axis.xticks, xlabel = row == length(quantities) ? time_axis.xlabel : "",

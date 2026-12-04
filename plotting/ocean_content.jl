@@ -85,7 +85,7 @@ for set in region_set_names(validation)
     end
 
     for (name, label, value) in contents
-        fig = Figure(size = figure_size(R) .+ (0, 90))
+        fig = Figure(size = figure_size(R) .+ (0, 90), figure_padding = date_figure_padding)
         first_ax = nothing
         for (r, code) in enumerate(codes)
             ax = Axis(panel(fig, r, R); title = "$code  $(names[r])",

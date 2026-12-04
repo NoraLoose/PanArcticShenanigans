@@ -1,12 +1,15 @@
 # Absolute dates on a time axis drawn in days since `start` (a Date or DateTime): ticks on the first of the month,
 # labelled "Sep 2005", every 1, 2, 3, 4, 6 or 12 months (aligned on January) or every few years, whichever first gives
-# at most `max_ticks` ticks from `first_day` up to, not including, `last_day` (days since `start`). Spans too short for two month
+# at most `max_ticks` ticks between `first_day` and `last_day` (days since `start`). Spans too short for two month
 # starts get the 1st, 11th and 21st of each month ("11 Sep 2005"); spans too short for two of those keep the plain
-# axis in days. Returns the Axis keywords (; xticks, xlabel):
+# axis in days. Returns the Axis keywords (; xticks, xlabel). A tick can fall on the run's last day, at the panel's
+# right edge: figures give the right side room for its label (date_figure_padding).
 #
 #   Axis(fig[1, 1]; date_axis(start, first_day, last_day)..., ylabel = "…")
 
 using CairoMakie, Dates
+
+const date_figure_padding = (16, 40, 16, 16)   # Figure's (left, right, bottom, top): room for a date at the right edge
 
 function date_axis(start, first_day, last_day; max_ticks = 4)
     start = DateTime(start)
@@ -16,8 +19,7 @@ function date_axis(start, first_day, last_day; max_ticks = 4)
 
     first_month = DateTime(year(t₁), month(t₁))
     first_month < t₁ && (first_month += Month(1))
-    month_starts = filter(<(t₂), collect(first_month:Month(1):t₂))   # none on the run's last moment: it would sit on
-                                                                    # the panel's right edge, clipped in the last column
+    month_starts = collect(first_month:Month(1):t₂)
 
     for step in (1, 2, 3, 4, 6, 12, 24, 36, 60, 120)
         chosen = step ≤ 12 ? filter(t -> (month(t) - 1) % step == 0, month_starts) :
@@ -29,7 +31,7 @@ function date_axis(start, first_day, last_day; max_ticks = 4)
     end
 
     tenths = filter(t -> day(t) in (1, 11, 21), collect(floor(t₁, Day):Day(1):t₂))
-    tenths = filter(t -> t₁ ≤ t < t₂, tenths)
+    tenths = filter(≥(t₁), tenths)
     2 ≤ length(tenths) || return (; xticks = automatic, xlabel = "days since $(Date(start))")
     length(tenths) > max_ticks && (tenths = filter(t -> day(t) == 1, tenths))
     2 ≤ length(tenths) || return (; xticks = automatic, xlabel = "days since $(Date(start))")

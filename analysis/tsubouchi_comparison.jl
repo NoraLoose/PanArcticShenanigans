@@ -202,7 +202,7 @@ write(table_file, text)
 
 quantities = ("volume", "heat", "freshwater")
 time_axis = date_axis(start_date, 0, run_days)
-fig = Figure(size = (300 * length(gateways) + 100, 750))
+fig = Figure(size = (300 * length(gateways) + 100, 750), figure_padding = date_figure_padding)
 for (row, quantity) in enumerate(quantities), (col, (code, name, label)) in enumerate(gateways)
     ax = Axis(fig[row, col]; xticks = time_axis.xticks, xlabel = row == length(quantities) ? time_axis.xlabel : "",
               ylabel = col == 1 ? "$quantity ($(tsubouchi_units[quantity]))" : "",
