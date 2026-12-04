@@ -40,6 +40,17 @@ function level_interfaces(depth)
     return vcat(zf, depth[end] + (depth[end] - zf[end]))
 end
 
+# Interfaces of GLORYS's levels for glorys_grid, the top one at the surface, such that every cell's centre (halfway
+# between its interfaces) is at GLORYS's level depth: each interface is the mirror of the one above about the level
+# between them. As NumericalEarth's native GLORYS grid (patch 167), so that a field sampled from it lands on the same
+# depths; level_interfaces (still used for WOA23, whose first level is at the surface) puts the centres up to 6.4 m off
+# GLORYS's depths.
+function glorys_level_interfaces(depth)
+    zf = accumulate((f, d) -> 2d - f, Float64.(depth); init = 0.0)
+    issorted(vcat(0.0, zf); lt = ≤) || error("GLORYS's levels $depth give no increasing interfaces")
+    return vcat(0.0, zf)
+end
+
 """
     glorys_grid(region, date; sample = :temperature, dataset = GLORYSDaily())
 
@@ -56,7 +67,7 @@ function glorys_grid(region, date; sample = :temperature, dataset = GLORYSDaily(
     lon, lat = static.lon, static.lat
     Δλ, Δφ = lon[2] - lon[1], lat[2] - lat[1]
     deptho = [isfinite(d) && d > 0 ? d : 0.0 for d in static.data]
-    zf     = level_interfaces(sampled.depth)
+    zf     = glorys_level_interfaces(sampled.depth)
     levels = 1:findlast(<(maximum(deptho)), zf[1:end-1])
 
     periodic  = isapprox(length(lon) * Δλ, 360; atol = Δλ / 2)
@@ -96,9 +107,11 @@ function glorys_ocean_diagnostics!(days; settings, set_names)
     sets   = [region_masks(grid; set, within) for set in set_names]
     @info @sprintf("GLORYS, %s means: %d × %d columns, %d levels; %d columns in the model domain", glorys_means(),
                    size(grid)[1:2]..., length(levels), count(within))
+    # The level interfaces are stored with the settings, so that days computed on other levels are not reused
+    level_interfaces = collect(znodes(grid.underlying_grid, Face()))
     for regions in sets, family in ocean_families
         save_dataset_regions(folder, family, regions, grid; level_depths = reverse(depths),
-                             settings = family_file_settings(family, settings))
+                             settings = (; family_file_settings(family, settings)..., level_interfaces))
     end
 
     T, S = CenterField(grid), CenterField(grid)
