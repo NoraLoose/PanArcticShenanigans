@@ -197,6 +197,16 @@ simulation.output_writers[:sea_ice] = JLD2Writer(sea_ice.model, sea_ice_outputs;
                                                  schedule = AveragedTimeInterval(output["average_hours"] * hours),
                                                  overwrite_files = !restart)
 
+# The free surface alone, averaged over `free_surface_hours` (e.g. hourly, for tide gauges: storm surges last hours to
+# days, which daily means smooth out). One 2D field, so cheap: ~0.8 MB per output at 15 km. Off (0) by default.
+free_surface_hours = get(output, "free_surface_hours", 0)
+if free_surface_hours > 0
+    simulation.output_writers[:free_surface] = JLD2Writer(child, (; η);
+                                                          filename = free_surface_output_file,
+                                                          schedule = AveragedTimeInterval(free_surface_hours * hours),
+                                                          overwrite_files = !restart)
+end
+
 # Transports through the sections in [transports] and the open boundaries (transports.jl): computed every time step and
 # averaged over the same interval, so they include the covariance of velocity and tracers within each average, which
 # transports computed offline from the averaged fields (analysis/transports.jl) miss.

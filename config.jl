@@ -24,6 +24,7 @@ run_paths_file  = joinpath(output_dir, "paths.toml")    # and of its folders
 # Output files, written by panarctic.jl and read by plotting/surface_movie.jl
 ocean_output_file   = joinpath(output_dir, "arctic_ocean.jld2")
 sea_ice_output_file = joinpath(output_dir, "arctic_sea_ice.jld2")
+free_surface_output_file = joinpath(output_dir, "arctic_free_surface.jld2")   # [output] free_surface_hours
 checkpoint_prefix   = "arctic_checkpoint"   # checkpoints in output_dir, written by panarctic.jl
 transport_output_file         = joinpath(output_dir, "arctic_transports.jld2")           # online, by panarctic.jl
 offline_transport_output_file = joinpath(output_dir, "arctic_transports_offline.jld2")   # by analysis/transports.jl
