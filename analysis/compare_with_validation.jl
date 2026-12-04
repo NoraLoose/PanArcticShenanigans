@@ -12,9 +12,10 @@
 #   2. GLORYS on the run's days: contents and profiles (of its daily or monthly means, validation.toml), sea ice (on the
 #      days of [sea_ice] every_days) and transports (analysis/validation_diagnostics.jl GLORYS --run)
 #   3. the run's contents and profiles, if missing or older than its output (analysis/ocean_diagnostics.jl), and its sea
-#      ice, with the NOAA/NSIDC CDR's on the same columns (analysis/sea_ice_diagnostics.jl)
+#      ice, with the NOAA/NSIDC CDR's on the same columns (analysis/sea_ice_diagnostics.jl); with an hourly free surface
+#      ([output] free_surface_hours), its sea level against Kartverket's tide gauges (analysis/tide_gauges.jl)
 #   4. the figures (in figure_dir): plotting/ocean_content.jl, plotting/ts_profiles.jl, plotting/sea_ice.jl,
-#      plotting/gateway_transports.jl, and analysis/tsubouchi_comparison.jl if the run overlaps Tsubouchi et al.'s
+#      plotting/gateway_transports.jl, plotting/tide_gauges.jl, and analysis/tsubouchi_comparison.jl if the run overlaps Tsubouchi et al.'s
 #      Sep 2005 - Aug 2006
 # With several runs, all four steps are done for each run (its own figures), and then the regional figures show them all
 # together (in a folder compare_<experiment>_<experiment>... in the figure folder). Needs no GPU. Each step is a separate Julia process, so a
@@ -108,6 +109,12 @@ ice_outdated(file) = !isfile(file) || mtime(file) < mtime(sea_ice_output_file) |
 isfile(sea_ice_output_file) && any(ice_outdated(sea_ice_file(set)) for set in set_names) &&
     step("The run's sea ice", "analysis/sea_ice_diagnostics.jl", config_file)
 
+# The run's hourly free surface against the tide gauges, if the run wrote it ([output] free_surface_hours)
+tide_gauge_file = joinpath(run_diagnostics_dir, "tide_gauges.jld2")
+haskey(validation["datasets"], "Kartverket") && isfile(free_surface_output_file) &&
+    (!isfile(tide_gauge_file) || mtime(tide_gauge_file) < mtime(free_surface_output_file)) &&
+    step("The run's free surface against the tide gauges", "analysis/tide_gauges.jl", config_file)
+
 # 4. Figures
 figures_wanted || exit()
 step("Content figures", "plotting/ocean_content.jl", config_file)
@@ -116,6 +123,8 @@ isfile(sea_ice_output_file) ? step("Sea-ice figures", "plotting/sea_ice.jl", con
                               @info "No sea-ice output ($sea_ice_output_file): no sea-ice figures"
 isfile(transport_output_file) ? step("Gateway transports", "plotting/gateway_transports.jl", config_file) :
                                 @info "No online transports ($transport_output_file): no gateway figure"
+isfile(tide_gauge_file) ? step("Tide gauges", "plotting/tide_gauges.jl", config_file) :
+                          @info "No hourly free surface ($free_surface_output_file): no tide-gauge figure"
 first(run_days) < Date(2006, 9, 1) && last(run_days) ≥ Date(2005, 9, 5) &&
     step("Against Tsubouchi et al. (2018)", "analysis/tsubouchi_comparison.jl", config_file)
 

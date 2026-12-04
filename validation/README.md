@@ -33,6 +33,7 @@ the figure folder. `--colors` (optional) sets the runs' colours, in the order of
 | 1 | `analysis/validation_diagnostics.jl <dataset>` | a dataset's contents and profiles on its own grid (WOA23 once; GLORYS for the run's days, with its sea ice and its transports through the sections), or its observed profiles (TSAR once, UDASH for the run's years) | `<validation_dir>/<dataset>/` | all runs |
 | 2 | `analysis/ocean_diagnostics.jl config.toml` | the run's contents and profiles, from its daily averages | `diagnostics_dir` or `output_dir` | this run |
 | 2 | `analysis/sea_ice_diagnostics.jl config.toml` | the run's sea ice, from its daily averages, and its concentration against the NOAA/NSIDC CDR's on the same columns | `diagnostics_dir` or `output_dir` | this run |
+| 2 | `analysis/tide_gauges.jl config.toml` | the run's hourly free surface against Kartverket's tide gauges (only if the run wrote it: `[output] free_surface_hours`) | `diagnostics_dir` or `output_dir` | this run |
 | 3 | `plotting/*.jl config.toml` | the figures, from the saved results (nothing is recomputed) | `figure_dir` | |
 
 Each step is a script of its own, which can also be run alone, e.g. to compute GLORYS for a whole year ahead of a run
@@ -45,6 +46,9 @@ julia +1.13 --project=. analysis/validation_diagnostics.jl UDASH --run config.to
 julia +1.13 --project=. analysis/validation_diagnostics.jl GLORYS --run config.toml   # or --from 1993-01-01 --to 1993-02-01
 julia +1.13 --project=. analysis/ocean_diagnostics.jl config.toml
 julia +1.13 --project=. analysis/sea_ice_diagnostics.jl config.toml
+julia +1.13 --project=. analysis/validation_diagnostics.jl Kartverket --run config.toml   # the download only (login node)
+julia +1.13 --project=. analysis/tide_gauges.jl config.toml
+julia +1.13 --project=. plotting/tide_gauges.jl config.toml    # or --from 2005-10-01 --to 2005-11-01
 julia +1.13 --project=. plotting/ocean_content.jl config.toml
 julia +1.13 --project=. plotting/sea_ice.jl config.toml
 julia +1.13 --project=. plotting/ts_profiles.jl config.toml
@@ -61,6 +65,7 @@ julia +1.13 --project=. analysis/tsubouchi_comparison.jl config.toml
 | TSAR | observed annual-mean profiles (Muilwijk et al., 2022; Polyakov et al., 2020) | 1970–2017 | regional means, 1–998 m | profiles (TSAR regions) | [validation.toml](../validation.toml) |
 | UDASH | hydrographic profiles from ships, drifting stations, floats, moorings (Behrendt et al., 2018) | 1980–2015, monthly | regional means of profiles, to 2000 m | profiles, with counts | [validation.toml](../validation.toml) |
 | NOAA_CDR | NOAA/NSIDC Climate Data Record of passive-microwave sea-ice concentration, v4 (Meier et al.) | 1987–present, daily: the run's days, every `every_days` | 25 km polar stereographic, mapped onto the run's columns | sea-ice area and extent | [validation.toml](../validation.toml) |
+| Kartverket | Norwegian tide gauges: observed sea level and tidal prediction, every 10 minutes (© Kartverket, CC BY 4.0) | 1980s–present: the run's days | 12 stations on the open coast and Ny-Ålesund | sea level, hourly | [validation.toml](../validation.toml) |
 | Tsubouchi2018 | mooring-based gateway transports (Tsubouchi et al., 2018) | Sep 2005 – Aug 2006, monthly | 4 gateways | transports | [references/](references) |
 
 The gridded datasets (GLORYS, WOA23) go through the model's own code on their own grids, over the part inside the model
@@ -73,7 +78,16 @@ observed: read them with their profile counts. They give no heat or freshwater c
 Every dataset is downloaded by the code from where it is published (GLORYS from Copernicus Marine with your login; WOA23
 from NOAA NCEI; UDASH from PANGAEA, which keeps it on tape, so the first download of a year waits a few minutes), into
 `<validation_dir>/<dataset>/raw`. A copy you already have can be linked there instead (e.g. the UDASH yearly
-`ArcticOcean_phys_oce_<year>.txt`); TSAR comes from the NSF Arctic Data Center.
+`ArcticOcean_phys_oce_<year>.txt`); TSAR comes from the NSF Arctic Data Center; Kartverket's tide gauges from its open
+API (`vannstand.kartverket.no/tideapi.php`, no registration), a file per station and year.
+
+The tide gauges need the run's free surface every hour, not daily: set `[output] free_surface_hours = 1` in the run's
+config (`arctic_free_surface.jld2`, about 20–40 MB a day at 15 km). The model has no tides, so it is compared with the
+residual, observation − Kartverket's tidal prediction (the astronomical tide only), from which the inverse barometer is
+subtracted, as the run's ocean feels no air pressure (`[atmosphere] pressure = false`); the inverse barometer comes from
+the pressure of the atmosphere forcing the run (JRA55). Each station is compared with the model's nearest wet cell; the
+stations are on the open coast, where the 15 km grid has open water within about 30 km, not in the fjords it cannot
+resolve (`validation.toml`).
 
 ## Regions
 
@@ -94,6 +108,7 @@ dataset's grid. `julia +1.13 --project=. plotting/regions.jl config.toml` draws 
 | `gateway_transports.png` | volume, heat and freshwater through each section: model and GLORYS |
 | `sea_ice_{extent,area,volume,thickness,speed}_<set>.png` | sea ice by region over the run: the run(s), GLORYS, and for extent and area the NOAA/NSIDC CDR (with the run on the CDR's columns, dashed: the pole hole and coasts left out of both) |
 | `sea_ice_<set>.md` (one run) | the same, as means over the run by region and by month |
+| `tide_gauges.png`, `tide_gauges.md` (in `diagnostics_dir`) | sea level at each tide gauge, observed (without tide and inverse barometer) and the run's, hourly, with correlation and rms difference |
 | `tsubouchi_comparison.png`, `tsubouchi_comparison.md` (in `output_dir`) | monthly gateway transports against Tsubouchi et al. (2018), for runs in Sep 2005 – Aug 2006 |
 
 ## Settings and files
