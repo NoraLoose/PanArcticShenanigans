@@ -20,6 +20,7 @@
 #   julia +1.13 --project=. plotting/sea_ice.jl config_a.toml config_b.toml ...   (several runs; --colors as in runs.jl)
 
 include("runs.jl")
+include("date_ticks.jl")   # absolute dates on the time axes
 
 using Printf
 
@@ -72,10 +73,11 @@ for set in region_set_names(validation)
     n = length(shown)
 
     function draw(name, label, value; cdr = false, upper = nothing)
-        fig = Figure(size = figure_size(n) .+ (0, 90))
+        fig = Figure(size = figure_size(n) .+ (0, 90), figure_padding = date_figure_padding)
         first_ax = nothing
         for (p, r) in enumerate(shown)
-            ax = Axis(panel(fig, p, n); title = "$(codes[r])  $(region_names[r])", xlabel = "days since $(Date(start))")
+            ax = Axis(panel(fig, p, n); title = "$(codes[r])  $(region_names[r])",
+                      date_axis(start, day_axis(first_day), day_axis(last_day))...)
             for (k, d) in enumerate(runs)
                 label_k = length(runs) == 1 ? "model" : d.experiment
                 lines!(ax, day_axis(d.dates .+ d.window / 2), value(d)[r, :]; color = run_colors[k], label = label_k)
