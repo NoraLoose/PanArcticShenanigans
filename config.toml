@@ -19,6 +19,11 @@ bottom           = "partial"     # "partial": bottom cells cut at the sea floor;
 [ocean]
 closure = "CATKE"   # vertical mixing: "CATKE" or "NEMO" (NEMO's TKE scheme, as in GLORYS12; see panarctic.jl for its options)
 # nemo_parameters = "glorys12"   # with closure = "NEMO": "reference" (the default, NEMO 3.6–4.x namelist) or "glorys12"
+air_sea_fluxes = "similarity"   # turbulent air–sea fluxes: "similarity" (NumericalEarth's) or "core" (Large & Yeager, as GLORYS12)
+
+[sea_ice]
+air_ice_fluxes = "similarity"   # turbulent air–ice fluxes: "similarity" or "core" (constant coefficients, air_ice_transfer_coefficient,
+                                # 1.63e-3 by default)
 
 [time]
 start_date = 1993-01-01   # initial condition (GLORYS); the run starts at 00:00 on this date

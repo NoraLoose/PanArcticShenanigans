@@ -26,6 +26,7 @@ using Oceananigans.ImmersedBoundaries: immersed_inactive_node
 using Printf
 using ClimaSeaIce: IncrementalRemapping
 using NumericalEarth.EarthSystemModels: reference_density, heat_capacity
+using NumericalEarth.EarthSystemModels.InterfaceComputations: LargeYeagerTransferCoefficients
 
 # ## Ocean, nested in GLORYS
 #
@@ -50,6 +51,7 @@ bc = config["boundaries"]
 #   nemo_surface_tke                    surface TKE = this × u★² (rn_ebb; default: the preset's, 67.83 or 3.75)
 #   nemo_convective_diffusivity = 100   tracer diffusivity (m²/s) where N² < 0 (rn_evd; 0 = off)
 ocean_settings = get(config, "ocean", Dict{String, Any}())
+sea_ice_settings = get(config, "sea_ice", Dict{String, Any}())
 closure_name = get(ocean_settings, "closure", "CATKE")
 closure_name in ("CATKE", "NEMO") || error("[ocean] closure must be \"CATKE\" or \"NEMO\", not \"$closure_name\"")
 closure_name == "NEMO" && include("nemo_tke_presets.jl")   # on its own line: loads the closure into Oceananigans first
@@ -150,7 +152,37 @@ atmosphere    = JRA55PrescribedAtmosphere(arch; jra55..., dir_kw...)
 radiation     = JRA55PrescribedRadiation(arch; jra55..., dir_kw...)
 land          = JRA55PrescribedLand(child.grid; jra55..., dir_kw...)
 
-coupled_model = EarthSystemModel(; ocean, sea_ice, land, atmosphere, radiation)
+# Turbulent air–sea and air–ice fluxes. The defaults are NumericalEarth's: Monin–Obukhov similarity, over open water with
+# a constant Charnock parameter of 0.02 (15–30 % more wind stress than CORE above 4 m/s) and over sea ice with the same
+# roughness, so the drag grows with the wind. "core" uses the NCAR/CORE bulk formulae of Large & Yeager (2004, 2009)
+# instead, as NEMO's CORE bulk in GLORYS12 and the OMIP-2 protocol (JRA55-do):
+#   [ocean]   air_sea_fluxes = "core"         over open water: neutral drag 2.7/U + 0.142 + 0.0764 U (×1e-3, capped above
+#                                             33 m/s), L&Y's Stanton and Dalton numbers, stability corrections, 5 iterations
+#   [sea_ice] air_ice_fluxes = "core"         over sea ice: constant transfer coefficients for momentum, heat and vapour,
+#   [sea_ice] air_ice_transfer_coefficient    1.63e-3 by default (CORE/CICE; NEMO 3.6's sbcblk_core has 1.4e-3, as LIM2)
+# Heat and vapour coefficients change too, not only the drag.
+air_sea_fluxes = get(ocean_settings, "air_sea_fluxes", "similarity")
+air_ice_fluxes = get(sea_ice_settings, "air_ice_fluxes", "similarity")
+air_sea_fluxes in ("similarity", "core") || error("[ocean] air_sea_fluxes must be \"similarity\" or \"core\", not \"$air_sea_fluxes\"")
+air_ice_fluxes in ("similarity", "core") || error("[sea_ice] air_ice_fluxes must be \"similarity\" or \"core\", not \"$air_ice_fluxes\"")
+air_ice_transfer_coefficient = Float64(get(sea_ice_settings, "air_ice_transfer_coefficient", 1.63e-3))
+
+interface_kw = (;)   # the flux formulations for EarthSystemModel; empty: NumericalEarth's defaults
+if air_sea_fluxes == "core"
+    core_ocean_fluxes = CoefficientBasedFluxes(eltype(child.grid);
+                                               transfer_coefficients = LargeYeagerTransferCoefficients(eltype(child.grid)),
+                                               solver_stop_criteria = FixedIterations(5))
+    interface_kw = merge(interface_kw, (; atmosphere_ocean_fluxes = core_ocean_fluxes))
+end
+if air_ice_fluxes == "core"
+    core_ice_fluxes = CoefficientBasedFluxes(eltype(child.grid);
+                                             transfer_coefficients = ntuple(_ -> air_ice_transfer_coefficient, 3))
+    interface_kw = merge(interface_kw, (; atmosphere_sea_ice_fluxes = core_ice_fluxes))
+end
+@info "Air–sea fluxes: $air_sea_fluxes; air–ice fluxes: $air_ice_fluxes" *
+      (air_ice_fluxes == "core" ? " (transfer coefficient $air_ice_transfer_coefficient)" : "")
+
+coupled_model = EarthSystemModel(; ocean, sea_ice, land, atmosphere, radiation, interface_kw...)
 
 # ## Simulation
 
