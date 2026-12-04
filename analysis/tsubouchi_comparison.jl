@@ -27,6 +27,7 @@
 include("../config.jl")
 include("../transports.jl")
 include("../validation_config.jl")   # read_glorys_transports
+include("../plotting/date_ticks.jl")  # absolute dates on the time axes
 
 using CairoMakie, Dates, JLD2, Printf
 
@@ -200,9 +201,10 @@ write(table_file, text)
 #####
 
 quantities = ("volume", "heat", "freshwater")
+time_axis = date_axis(start_date, 0, run_days)
 fig = Figure(size = (300 * length(gateways) + 100, 750))
 for (row, quantity) in enumerate(quantities), (col, (code, name, label)) in enumerate(gateways)
-    ax = Axis(fig[row, col]; xlabel = row == length(quantities) ? "days since $start_date" : "",
+    ax = Axis(fig[row, col]; xticks = time_axis.xticks, xlabel = row == length(quantities) ? time_axis.xlabel : "",
               ylabel = col == 1 ? "$quantity ($(tsubouchi_units[quantity]))" : "",
               title = row == 1 ? label : "")
     hlines!(ax, 0; color = :black, linewidth = 0.5)
