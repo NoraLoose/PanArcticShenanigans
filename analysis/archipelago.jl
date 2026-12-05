@@ -10,7 +10,7 @@
 #      at the large scale (for example the Arctic's steric height, with its salinity); a right head with too little
 #      transport points at the channels' resistance (geometry, bottom friction, ice).
 #
-#   julia +1.13 --project=. analysis/archipelago.jl config.toml [--every 5] [--from yyyy-mm-dd] [--to yyyy-mm-dd]
+#   julia +1.13 --project=. analysis/archipelago.jl config.toml [--every 5] [--from yyyy-mm-dd] [--to yyyy-mm-dd] [--output-dir run folder]
 #
 # The sections are defined here, not in sections.toml (positive into the Arctic: northward through Nares, westward
 # through Jones and Lancaster); each end should be on land on both grids (warned otherwise). The model from its daily

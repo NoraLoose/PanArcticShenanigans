@@ -5,7 +5,7 @@
 # the Barents Sea Opening and Fram Strait (the West Spitsbergen Current is Fram's inflow); Davis and Bering for
 # completeness.
 #
-#   julia +1.13 --project=. analysis/atlantic_inflow.jl config.toml [--every 5] [--from yyyy-mm-dd] [--to yyyy-mm-dd]
+#   julia +1.13 --project=. analysis/atlantic_inflow.jl config.toml [--every 5] [--from yyyy-mm-dd] [--to yyyy-mm-dd] [--output-dir run folder]
 #
 # "Inflow" is the positive direction of each section (into the Arctic, or north into the Nordic Seas), "outflow" the
 # negative one; each face and level counts in one or the other by the sign of its own flow. For each,
