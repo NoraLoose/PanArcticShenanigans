@@ -33,14 +33,16 @@ end
 # the deep basin, so the same number), with the levels' interfaces rebuilt from their centres (each interface the
 # mirror of the one above about the centre between them, from the surface down)
 const ekc_layer = (50.0, 200.0)
-function ekc_profile_layer(file, q)
+# Thickness of each level inside 50–200 m (bottom level first, as the profiles)
+function ekc_layer_weights(file)
     depths = file["depths"]                  # level centres (m, positive down), bottom level first
     top_first = reverse(depths)
     interfaces = accumulate((f, d) -> 2d - f, top_first; init = 0.0)   # lower interface of each level
     upper = vcat(0.0, interfaces[1:end-1])
     w = [max(0.0, min(lo, ekc_layer[2]) - max(up, ekc_layer[1])) for (up, lo) in zip(upper, interfaces)]
-    return sum(reverse(w) .* file["profiles/deep/$q"])
+    return reverse(w)
 end
+ekc_profile_layer(file, q) = sum(ekc_layer_weights(file) .* file["profiles/deep/$q"])
 
 ekc_runs = map(ekc_files) do f
     jldopen(f) do file
@@ -58,7 +60,7 @@ ekc_runs = map(ekc_files) do f
          layer_stored = haskey(file, "basin/eke_layer"),
          mke_layer = haskey(file, "basin/mke_layer") ? file["basin/mke_layer"][end] : ekc_profile_layer(file, "mke"),
          eke_layer = haskey(file, "basin/eke_layer") ? file["basin/eke_layer"][end] : ekc_profile_layer(file, "eke"),
-         maps)
+         layer_weights = ekc_layer_weights(file), maps)
     end
 end
 ekc_label(r) = @sprintf("%s (%.1f km)", r.experiment, r.mean_spacing)
@@ -148,4 +150,47 @@ for (c, r) in enumerate(ekc_runs)
     end
 end
 save(joinpath(ekc_out, "$(ekc_name)_maps.png"), ekc_maps)
-@info "Wrote $ekc_report_file, $ekc_name.png and $(ekc_name)_maps.png in $ekc_out"
+
+# EKE against grid spacing in each region (from the mean profiles): at ~80 m (halocline), the 50–200 m mean, and at
+# ~500 m (Atlantic Water layer); log–log, one line per region. Appended to the report as a table too.
+ekc_level(r, depth) = argmin(abs.(r.depths .- depth))
+ekc_at(r, code, depth) = haskey(r.profiles, code) ? r.profiles[code].eke[ekc_level(r, depth)] : NaN
+ekc_layer_mean(r, code) = haskey(r.profiles, code) ?
+    sum(r.layer_weights .* r.profiles[code].eke) / sum(r.layer_weights) : NaN
+ekc_measures = [("EKE at ~80 m", r -> code -> ekc_at(r, code, 80.0)),
+                ("EKE, 50–200 m mean", r -> code -> ekc_layer_mean(r, code)),
+                ("EKE at ~500 m", r -> code -> ekc_at(r, code, 500.0))]
+ekc_order = sortperm([r.mean_spacing for r in ekc_runs]; rev = true)   # coarse to fine
+ekc_spacings = [ekc_runs[n].mean_spacing for n in ekc_order]
+
+ekc_spacing_figure = Figure(size = (1500, 520))
+for (c, (title, measure)) in enumerate(ekc_measures)
+    ax = Axis(ekc_spacing_figure[1, c]; title, xlabel = "grid spacing (km)", ylabel = c == 1 ? "EKE (cm²/s²)" : "",
+              xscale = log10, yscale = log10, xreversed = true, xticks = round.(ekc_spacings; digits = 1))
+    for (k, (code, region)) in enumerate(ekc_codes)
+        values = [1e4 * measure(ekc_runs[n])(code) for n in ekc_order]
+        ok = isfinite.(values) .& (values .> 0)
+        any(ok) || continue
+        scatterlines!(ax, ekc_spacings[ok], values[ok]; color = ekc_colors[mod1(k, 7)], label = region)
+    end
+    c == 1 && axislegend(ax; position = :lt)
+end
+Label(ekc_spacing_figure[0, 1:3], "EKE against grid spacing (mean over each run's period; regions as Wang et al. 2020)"; fontsize = 16)
+save(joinpath(ekc_out, "$(ekc_name)_spacing.png"), ekc_spacing_figure)
+
+open(ekc_report_file, "a") do io
+    println(io, "\n## EKE against grid spacing, by region (cm²/s²; change from the coarsest)\n")
+    for (title, measure) in ekc_measures
+        println(io, "**$title**\n")
+        println(io, "| region | ", join([@sprintf("%.1f km", x) for x in ekc_spacings], " | "), " | change |")
+        println(io, "|---|", repeat("---|", length(ekc_spacings) + 1))
+        for (code, region) in ekc_codes
+            values = [1e4 * measure(ekc_runs[n])(code) for n in ekc_order]
+            change = isfinite(first(values)) && first(values) > 0 ? @sprintf("%+.0f %%", 100(last(values) / first(values) - 1)) : "–"
+            println(io, "| $region | ", join([@sprintf("%.2f", v) for v in values], " | "), " | $change |")
+        end
+        println(io)
+    end
+end
+print(read(ekc_report_file, String)[findlast("## EKE against grid spacing", read(ekc_report_file, String))[1]:end])
+@info "Wrote $ekc_report_file, $ekc_name.png, $(ekc_name)_maps.png and $(ekc_name)_spacing.png in $ekc_out"
