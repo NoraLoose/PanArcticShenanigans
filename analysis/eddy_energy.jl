@@ -20,11 +20,13 @@
 #   - Velocities averaged from the cell faces to the centres before squaring (a little of the grid-scale variance lost).
 #   - Layer thicknesses of the reference (z*) grid, cells counted wet where their centre is above the sea floor.
 # Also (not in Wang et al.): the daily EKE and TKE of the deep basin's upper 200 m, from the first day (spin-up): the
-# day's velocity minus its month's mean.
+# day's velocity minus its month's mean. And the same numbers for 50–200 m: below the surface layer, whose EKE from daily
+# means is mostly wind-driven (Ekman) variance that hardly changes with resolution, and across the halocline, where Wang
+# et al. find the EKE maximum (70–110 m).
 #
 # Writes eddy_energy_<from>_<to>.jld2 (for eddy_energy_compare.jl) and .md to `output_dir`, eddy_energy_<from>_<to>_maps.png
 # and _profiles.png to `figure_dir`. CPU; reads every daily average between --from and --to once (a 5 km run: ~1 GB a
-# day, minutes per month). Keeps the deep basin's upper 200 m of every day in memory (Float32; ~0.3 GB a day at 5 km).
+# day, minutes per month). Keeps the deep basin's upper 200 m of every day in memory (Float32; ~25 MB a day at 5 km).
 
 include("../config.jl")
 include("../validation_config.jl")   # command_line_option
@@ -40,6 +42,7 @@ const eke_ρ₀ = 1026.0   # kg/m³, for the energies in joules
 const eke_Ω  = 7.292e-5
 const eke_deep_depth = 500.0
 const eke_upper = 200.0
+const eke_layer = (50.0, 200.0)   # below the surface (mixed) layer, the halocline: eddies without the daily wind-driven surface variance
 # Wang et al.'s regions, (longitude range, latitude range): AL and the Eurasian boxes from their Fig. 1 (a, c, d); BG,
 # drawn turned in their Fig. 2b, as a box over the Gyre's centre
 const eke_boxes = [("AL", "Alaskan slope",       ((-160.0, -150.0), (71.0, 73.0))),
@@ -83,6 +86,7 @@ eke_zf = Float64.(collect(rnodes(eke_underlying, Face())))   # Nz + 1 interfaces
 eke_zc = (eke_zf[1:end-1] .+ eke_zf[2:end]) ./ 2
 eke_Δz = diff(eke_zf)
 eke_w200 = [max(0.0, min(eke_zf[k+1], 0.0) - max(eke_zf[k], -eke_upper)) for k in 1:eke_Nz]   # thickness inside the upper 200 m
+eke_wlayer = [max(0.0, min(eke_zf[k+1], -eke_layer[1]) - max(eke_zf[k], -eke_layer[2])) for k in 1:eke_Nz]   # inside 50–200 m
 eke_level(depth) = argmin(abs.(eke_zc .+ depth))
 
 eke_regions = region_masks(eke_grid; set = "PAN")
@@ -102,6 +106,7 @@ eke_cells   = [CartesianIndex(i - first(eke_is) + 1, j - first(eke_js) + 1, k)
                for I in findall(eke_deep) for (i, j) in ((I[1], I[2]),) for k in eke_upper_levels
                if eke_zc[k] > -eke_H[i, j] && i in eke_is && j in eke_js]
 eke_cell_weights = [eke_A[c[1] + first(eke_is) - 1, c[2] + first(eke_js) - 1] * eke_w200[c[3]] for c in eke_cells]
+eke_cell_layer_weights = [eke_A[c[1] + first(eke_is) - 1, c[2] + first(eke_js) - 1] * eke_wlayer[c[3]] for c in eke_cells]
 eke_deep_area = sum(eke_A[eke_deep])
 @info @sprintf("Deep basin: %d columns, %.3g km²; %d cells in its upper %d m; %d days, %d months",
                count(eke_deep), eke_deep_area / 1e6, length(eke_cells), eke_upper, length(eke_days), length(eke_months))
@@ -158,16 +163,19 @@ eke_TKE = eke_MKE .+ eke_EKE
 # Vertical integrals over the upper 200 m (m³/s²) and the full depth, on the window; NaN on land
 eke_land = [eke_H[i, j] ≤ 0 for i in eke_is, j in eke_js]
 eke_upper_integral(e) = (x = dropdims(sum(e .* reshape(eke_w200, 1, 1, :) .* eke_wet; dims = 3); dims = 3); x[eke_land] .= NaN; x)
+eke_layer_integral(e) = dropdims(sum(e .* reshape(eke_wlayer, 1, 1, :) .* eke_wet; dims = 3); dims = 3)
 eke_full_integral(e)  = dropdims(sum(e .* reshape(eke_Δz, 1, 1, :) .* eke_wet; dims = 3); dims = 3)
 eke_at(e, depth) = (k = eke_level(depth); x = e[:, :, k]; x[.!eke_wet[:, :, k]] .= NaN; x)
 
 eke_deep_window = eke_deep[eke_is, eke_js]
 eke_A_window    = eke_A[eke_is, eke_js]
-# Deep-basin numbers of a 3-D energy: area-mean of the upper-200 m integral (m³/s²), full-depth total (PJ)
+# Deep-basin numbers of a 3-D energy: area-mean of the upper-200 m and 50–200 m integrals (m³/s²), full-depth total (PJ)
 function eke_basin(e)
     upper = eke_upper_integral(e)
+    layer = eke_layer_integral(e)
     full  = eke_full_integral(e)
     return (upper = sum(upper[eke_deep_window] .* eke_A_window[eke_deep_window]) / eke_deep_area,
+            layer = sum(layer[eke_deep_window] .* eke_A_window[eke_deep_window]) / eke_deep_area,
             total = eke_ρ₀ * sum(full[eke_deep_window] .* eke_A_window[eke_deep_window]) / 1e15)
 end
 
@@ -195,8 +203,10 @@ eke_cell_month = Dict(m => (u = eke_monthly[m].ū[eke_cells], v = eke_monthly[m]
 eke_series = map(enumerate(eke_days)) do (d, (_, date))
     ū = eke_cell_month[firstdayofmonth(date)]
     u, v = Float64.(eke_daily_u[:, d]), Float64.(eke_daily_v[:, d])
-    (tke = sum(eke_cell_weights .* (u .^ 2 .+ v .^ 2)) / 2 / eke_deep_area,
-     eke = sum(eke_cell_weights .* ((u .- ū.u) .^ 2 .+ (v .- ū.v) .^ 2)) / 2 / eke_deep_area)
+    k, e = u .^ 2 .+ v .^ 2, (u .- ū.u) .^ 2 .+ (v .- ū.v) .^ 2
+    (tke = sum(eke_cell_weights .* k) / 2 / eke_deep_area, eke = sum(eke_cell_weights .* e) / 2 / eke_deep_area,
+     tke_layer = sum(eke_cell_layer_weights .* k) / 2 / eke_deep_area,
+     eke_layer = sum(eke_cell_layer_weights .* e) / 2 / eke_deep_area)
 end
 
 # Relative vorticity ζ/f on the snapshot day, at 100 m and at the surface
@@ -232,14 +242,18 @@ println(eke_report, "Daily means from $eke_from to $eke_to ($(length(eke_days)) 
         " million km². Upper 200 m: area-mean of the vertical integral (m³/s², as their Fig. 2); full depth: total ",
         "(PJ, ρ₀ = $eke_ρ₀ kg/m³). From daily means (no variance within the day).\n")
 println(eke_report, "## Deep basin\n")
-println(eke_report, "| | days | MKE 0–200 m | EKE 0–200 m | TKE 0–200 m | EKE/TKE 0–200 m | MKE total | EKE total | TKE total | EKE/TKE total |")
-println(eke_report, "|---|---|---|---|---|---|---|---|---|---|")
+println(eke_report, "| | days | MKE 0–200 m | EKE 0–200 m | TKE 0–200 m | EKE/TKE 0–200 m | MKE 50–200 m | EKE 50–200 m | TKE 50–200 m | EKE/TKE 50–200 m | MKE total | EKE total | TKE total | EKE/TKE total |")
+println(eke_report, "|---|", repeat("---|", 13))
 for r in eke_basin_rows
-    t_upper, t_total = r.mke.upper + r.eke.upper, r.mke.total + r.eke.total
-    println(eke_report, "| $(r.label) | $(r.days) | ", @sprintf("%.4f | %.4f | %.4f | %.0f %% | %.1f | %.1f | %.1f | %.0f %%",
-            r.mke.upper, r.eke.upper, t_upper, 100r.eke.upper / t_upper, r.mke.total, r.eke.total, t_total,
-            100r.eke.total / t_total), " |")
+    t_upper, t_layer, t_total = r.mke.upper + r.eke.upper, r.mke.layer + r.eke.layer, r.mke.total + r.eke.total
+    println(eke_report, "| $(r.label) | $(r.days) | ",
+            @sprintf("%.4f | %.4f | %.4f | %.0f %% | %.4f | %.4f | %.4f | %.0f %% | %.1f | %.1f | %.1f | %.0f %%",
+                     r.mke.upper, r.eke.upper, t_upper, 100r.eke.upper / t_upper,
+                     r.mke.layer, r.eke.layer, t_layer, 100r.eke.layer / t_layer,
+                     r.mke.total, r.eke.total, t_total, 100r.eke.total / t_total), " |")
 end
+println(eke_report, "\n50–200 m (not in Wang et al.): below the surface layer, whose EKE from daily means is mostly wind-driven ",
+        "(Ekman) variance that hardly changes with resolution; the halocline, where Wang et al. find the EKE maximum (70–110 m).")
 println(eke_report, "\nWang et al. (2020), 1 km, last 5 of 10 years: EKE/TKE 36 % over the deep basin; EKE +40 %, TKE +15 % from 4 to 1 km.\n")
 println(eke_report, "## EKE profiles (10⁻³ m²/s², mean over the period)\n")
 eke_profile_levels = [k for k in eke_Nz:-1:1 if -eke_zc[k] ≤ eke_profile_depth]
@@ -252,11 +266,11 @@ for k in eke_profile_levels
 end
 println(eke_report, "\nRegions (lon, lat; columns): ",
         join(["$code $(box[1]), $(box[2]); $(eke_profiles[code].columns)" for (code, _, box) in eke_boxes], " · "))
-println(eke_report, "\n## Daily, deep basin, upper 200 m (m³/s²; day minus its month's mean)\n")
+println(eke_report, "\n## Daily, deep basin (m³/s²; day minus its month's mean)\n")
 println(eke_report, "| | first day | last day | min | max |\n|---|---|---|---|---|")
-for q in (:eke, :tke)
+for (q, label) in ((:eke, "EKE 0–200 m"), (:tke, "TKE 0–200 m"), (:eke_layer, "EKE 50–200 m"), (:tke_layer, "TKE 50–200 m"))
     x = getfield.(eke_series, q)
-    println(eke_report, "| $(uppercase(String(q))) | ", @sprintf("%.4f | %.4f | %.4f | %.4f", first(x), last(x), minimum(x), maximum(x)), " |")
+    println(eke_report, "| $label | ", @sprintf("%.4f | %.4f | %.4f | %.4f", first(x), last(x), minimum(x), maximum(x)), " |")
 end
 
 eke_report_file = joinpath(output_dir, "$eke_name.md")
@@ -272,7 +286,9 @@ jldopen(joinpath(output_dir, "$eke_name.jld2"), "w") do file
     file["months"] = string.(eke_months)
     file["basin/labels"] = [r.label for r in eke_basin_rows]
     file["basin/days"]   = [r.days for r in eke_basin_rows]
-    for q in (:mke, :eke), part in (:upper, :total)
+    file["layer"] = collect(eke_layer)
+    file["interfaces"] = -eke_zf
+    for q in (:mke, :eke), part in (:upper, :layer, :total)
         file["basin/$(q)_$(part)"] = [getfield(getfield(r, q), part) for r in eke_basin_rows]
     end
     file["deep_area"] = eke_deep_area
@@ -282,6 +298,7 @@ jldopen(joinpath(output_dir, "$eke_name.jld2"), "w") do file
     end
     file["series/dates"] = string.(last.(eke_days))
     file["series/eke"], file["series/tke"] = getfield.(eke_series, :eke), getfield.(eke_series, :tke)
+    file["series/eke_layer"], file["series/tke_layer"] = getfield.(eke_series, :eke_layer), getfield.(eke_series, :tke_layer)
     file["maps/lon"], file["maps/lat"] = Float32.(eke_λ[eke_is, eke_js]), Float32.(eke_φ[eke_is, eke_js])
     file["maps/bottom_depth"] = Float32.(eke_H[eke_is, eke_js])
     for (q, m) in pairs(eke_upper_maps)
@@ -314,11 +331,11 @@ eke_map!(eke_maps[2, 1], eke_log(1e4 .* eke_at(eke_EKE, 80)), "EKE at $(round(In
 eke_map!(eke_maps[2, 2], eke_log(1e4 .* eke_at(eke_EKE, 500)), "EKE at $(round(Int, -eke_zc[eke_level(500)])) m";
          colorrange = (0, 2.5), label = "log₁₀ (cm²/s²)")
 eke_map!(eke_maps[2, 3], eke_vorticity[100.0], "ζ/f at $(round(Int, -eke_zc[eke_level(100)])) m, $eke_snapshot";
-         colorrange = (-0.2, 0.2), colormap = :balance, label = "ζ/f")
+         colorrange = (-0.05, 0.05), colormap = :balance, label = "ζ/f")
 save(joinpath(figure_dir, "$(eke_name)_maps.png"), eke_maps)
 
 eke_figure = Figure(size = (1800, 900))
-Label(eke_figure[0, 1:5], "$experiment: EKE profiles (mean, $eke_from to $eke_to) and the deep basin's upper 200 m by day"; fontsize = 18)
+Label(eke_figure[0, 1:5], "$experiment: EKE profiles (mean, $eke_from to $eke_to) and the deep basin by day"; fontsize = 18)
 for (c, code) in enumerate(vcat(first.(eke_boxes), "deep"))
     title = code == "deep" ? "deep basin" : "$code: $(eke_boxes[c][2])"
     ax = Axis(eke_figure[1, c]; title, xlabel = "10⁻³ m²/s²", ylabel = c == 1 ? "depth (m)" : "")
@@ -328,10 +345,12 @@ for (c, code) in enumerate(vcat(first.(eke_boxes), "deep"))
     lines!(ax, 1e3 .* p.mke, eke_zc; color = :black, linestyle = :dash, label = "MKE")
     c == 1 && axislegend(ax; position = :rb)
 end
-eke_series_axis = Axis(eke_figure[2, 1:5]; ylabel = "m³/s²", xlabel = "days since $(Date(eke_start))",
-                       title = "deep basin, upper 200 m: TKE (black) and EKE (red), day minus its month's mean")
 eke_x = [Dates.value(date - Date(eke_start)) for (_, date) in eke_days]
-lines!(eke_series_axis, eke_x, getfield.(eke_series, :tke); color = :black)
-lines!(eke_series_axis, eke_x, getfield.(eke_series, :eke); color = :red)
+for (c, (suffix, label)) in enumerate((("", "0–200 m"), ("_layer", "50–200 m")))
+    ax = Axis(eke_figure[2, c == 1 ? (1:3) : (4:5)]; ylabel = "m³/s²", xlabel = "days since $(Date(eke_start))",
+              title = "deep basin, $label: TKE (black) and EKE (red), day minus its month's mean")
+    lines!(ax, eke_x, getfield.(eke_series, Symbol("tke", suffix)); color = :black)
+    lines!(ax, eke_x, getfield.(eke_series, Symbol("eke", suffix)); color = :red)
+end
 save(joinpath(figure_dir, "$(eke_name)_profiles.png"), eke_figure)
 @info "Wrote $(joinpath(figure_dir, "$(eke_name)_maps.png")) and _profiles.png"
