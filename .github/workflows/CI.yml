@@ -1,0 +1,38 @@
+# The tests (test/runtests.jl) on every pull request and every push to main: the model on the CPU, the analysis, the
+# validation and the figures, on synthetic data (no downloads, no secrets), with line coverage for Codecov. One job per
+# test group (test-groups.yml), in two stages: the model runs (and the unit tests) in parallel, then the groups that
+# analyse the runs' output, in parallel, on that output (most of a job is compiling, so the model is not compiled again).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    uses: ./.github/workflows/test-groups.yml
+    with:
+      groups: '["unit"]'
+    secrets: inherit
+
+  models:
+    uses: ./.github/workflows/test-groups.yml
+    with:
+      groups: '["model", "variant"]'
+      share_output: true
+    secrets: inherit
+
+  analysis:
+    needs: models
+    if: ${{ !cancelled() }}   # also when a model job failed: then the jobs that need its run make it themselves
+    uses: ./.github/workflows/test-groups.yml
+    with:
+      groups: '["validation", "validation_runs", "figures", "restart"]'
+      use_output: true
+    secrets: inherit
