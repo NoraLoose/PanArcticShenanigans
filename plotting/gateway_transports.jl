@@ -12,6 +12,7 @@
 include("../config.jl")
 include("../transports.jl")
 include("../validation_config.jl")   # read_glorys_transports
+include("date_ticks.jl")              # absolute dates on the time axes
 
 using CairoMakie, Dates, JLD2
 
@@ -37,10 +38,13 @@ run_days = Date(config["time"]["start_date"]):Day(1):Date(DateTime(config["time"
 glorys   = read_glorys_transports(config, run_days)
 isnothing(glorys) && @warn "No GLORYS transports for the run's days: analysis/validation_diagnostics.jl GLORYS --run $config_file"
 
-fig = Figure(size = (300 * length(section_names) + 100, 750))
+run_length = Dates.value(DateTime(config["time"]["end_date"]) - DateTime(start_date)) / 86_400_000   # days
+time_axis  = date_axis(start_date, 0, run_length)
+
+fig = Figure(size = (300 * length(section_names) + 100, 750), figure_padding = date_figure_padding)
 for (row, quantity) in enumerate(quantities), (col, name) in enumerate(section_names)
     key = "$(name)_$quantity"
-    ax = Axis(fig[row, col]; xlabel = row == length(quantities) ? "days since $start_date" : "",
+    ax = Axis(fig[row, col]; xticks = time_axis.xticks, xlabel = row == length(quantities) ? time_axis.xlabel : "",
               ylabel = col == 1 ? "$quantity ($(transport_units[quantity]))" : "",
               title = row == 1 ? replace(name, "_" => " ") : "")
     hlines!(ax, 0; color = :black, linewidth = 0.5)
@@ -51,7 +55,8 @@ for (row, quantity) in enumerate(quantities), (col, name) in enumerate(section_n
     end
     row == 1 && col == 1 && axislegend(ax; position = :lb, framevisible = false)
 end
-Label(fig[0, :], "$experiment: transports into the Arctic"; fontsize = 18)
+Label(fig[-1, :], "Transports into the Arctic"; fontsize = 18, font = :bold)
+Label(fig[0, :], experiment; fontsize = 12, color = :gray35)
 
 file = joinpath(figure_dir, "gateway_transports.png")
 save(file, fig)

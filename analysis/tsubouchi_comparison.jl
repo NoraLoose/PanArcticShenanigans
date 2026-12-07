@@ -27,6 +27,7 @@
 include("../config.jl")
 include("../transports.jl")
 include("../validation_config.jl")   # read_glorys_transports
+include("../plotting/date_ticks.jl")  # absolute dates on the time axes
 
 using CairoMakie, Dates, JLD2, Printf
 
@@ -200,9 +201,10 @@ write(table_file, text)
 #####
 
 quantities = ("volume", "heat", "freshwater")
-fig = Figure(size = (300 * length(gateways) + 100, 750))
+time_axis = date_axis(start_date, 0, run_days)
+fig = Figure(size = (300 * length(gateways) + 100, 750), figure_padding = date_figure_padding)
 for (row, quantity) in enumerate(quantities), (col, (code, name, label)) in enumerate(gateways)
-    ax = Axis(fig[row, col]; xlabel = row == length(quantities) ? "days since $start_date" : "",
+    ax = Axis(fig[row, col]; xticks = time_axis.xticks, xlabel = row == length(quantities) ? time_axis.xlabel : "",
               ylabel = col == 1 ? "$quantity ($(tsubouchi_units[quantity]))" : "",
               title = row == 1 ? label : "")
     hlines!(ax, 0; color = :black, linewidth = 0.5)
@@ -219,8 +221,9 @@ for (row, quantity) in enumerate(quantities), (col, (code, name, label)) in enum
                                        markersize = 5, label = "GLORYS")
     row == 1 && col == 1 && axislegend(ax; position = :lb, framevisible = false, unique = true, labelsize = 10)
 end
-Label(fig[0, :], "$experiment: transports into the Arctic against Tsubouchi et al. (2018); " *
-                 "heat and freshwater relative to their monthly boundary-mean θ and S"; fontsize = 16)
+Label(fig[-1, :], "Transports into the Arctic against Tsubouchi et al. (2018)"; fontsize = 18, font = :bold)
+Label(fig[0, :], "$experiment · heat and freshwater relative to their monthly boundary-mean θ and S";
+      fontsize = 12, color = :gray35)
 
 file = joinpath(figure_dir, "tsubouchi_comparison.png")
 save(file, fig)
