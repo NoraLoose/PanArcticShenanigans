@@ -23,9 +23,11 @@
 #   julia +1.13 --project=. plotting/ocean_content.jl config_a.toml config_b.toml --colors red,royalblue
 #   julia +1.13 --project=. plotting/ocean_content.jl config_a.toml config_b.toml --anomaly
 #
-# The time axis is days since the earliest start (see plotting/runs.jl for the runs and colours).
+# The time axis is drawn in days since the earliest start and labelled with dates (see plotting/runs.jl for the runs
+# and colours, plotting/date_ticks.jl for the dates).
 
 include("runs.jl")
+include("date_ticks.jl")   # absolute dates on the time axes
 
 content_depth = Inf   # heat and salt content from the surface down to this depth (m): one of validation.toml's
                       # depth_bounds, or Inf for the whole water column
@@ -89,10 +91,11 @@ for set in region_set_names(validation)
     end
 
     for (name, label, value) in contents
-        fig = Figure(size = figure_size(R) .+ (0, 90))
+        fig = Figure(size = figure_size(R) .+ (0, 90), figure_padding = date_figure_padding)
         first_ax = nothing
         for (r, code) in enumerate(codes)
-            ax = Axis(panel(fig, r, R); title = "$code  $(names[r])", xlabel = "days since $(Date(start))")
+            ax = Axis(panel(fig, r, R); title = "$code  $(names[r])",
+                      date_axis(start, days(first_day), days(last_day))...)
             for (k, d) in enumerate(woa)
                 steps = woa_steps(d)
                 isempty(steps) && continue
