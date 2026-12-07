@@ -19,6 +19,7 @@ using Printf
 const cdr_thredds = "https://www.ncei.noaa.gov/thredds"
 const cdr_catalogs = Dict{Int, String}()
 
+# COV_EXCL_START: downloads, faked by the tests (test/synthetic_data.jl)
 # A download from NCEI, tried again after a pause when it fails (the THREDDS server is sometimes slow to answer);
 # `fetch` makes the whole download each time
 function cdr_with_retries(fetch, url; attempts = 3, pause_seconds = 30)
@@ -39,6 +40,7 @@ function cdr_year_catalog(year)
     cdr_catalogs[year] = cdr_with_retries(() -> String(take!(Downloads.download(url, IOBuffer()))), url)
     return cdr_catalogs[year]
 end
+# COV_EXCL_STOP
 
 """
     cdr_file(date)
@@ -52,6 +54,7 @@ function cdr_file(date)
     raw = raw_dir("NOAA_CDR")
     on_disk = isdir(raw) ? sort(filter(n -> endswith(n, ".nc") && occursin(pattern, n), readdir(raw))) : String[]
     isempty(on_disk) || return joinpath(raw, first(on_disk))
+    # COV_EXCL_START: downloads, faked by the tests (test/synthetic_data.jl)
     names = sort(unique(m.match for m in eachmatch(pattern, cdr_year_catalog(year(date)))))
     isempty(names) && return nothing
     path = joinpath(raw_dir("NOAA_CDR"), first(names))
@@ -62,6 +65,7 @@ function cdr_file(date)
         mv(partial, path; force = true)
     end
     return path
+    # COV_EXCL_STOP
 end
 
 first_variable(ds, candidates) = (name = findfirst(n -> haskey(ds, n), candidates);

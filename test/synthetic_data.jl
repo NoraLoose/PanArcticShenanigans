@@ -1,7 +1,7 @@
 # Synthetic stand-ins for the datasets the model and the validation download, so that the tests run anywhere, quickly
 # and without accounts: included by paths.jl when PANARCTIC_SYNTHETIC_DATA is set (test/runtests.jl sets it, and the
-# scripts that compare_with_validation.jl starts inherit it): "true" for all three datasets below, or some of them, as in
-# "jra55,woa23" (the real-data test, test/real_data.jl, which reads the real GLORYS).
+# scripts that compare_with_validation.jl starts inherit it): "true" for all the datasets below, or some of them, as in
+# "jra55,woa23,udash" (the real-data test, test/real_data.jl, which reads the real GLORYS).
 #
 # - GLORYS (daily, monthly, static): NumericalEarth's GLORYS grid is made 1/2° (instead of 1/12°) with 25 of GLORYS's
 #   50 levels, and its download writes a file of that grid over the region asked for, instead of calling Copernicus
@@ -11,6 +11,12 @@
 #   writes a file with the dates asked for (±10 days, within the file's year).
 # - WOA23: 2° files in <validation_dir>/WOA23/raw/<decade>/, as if downloaded from NCEI, written once (validation/woa23.jl
 #   turns them into its cache and deletes them). Only 2005–2014 and 2015–2022 have monthly climatologies, as at 0.25°.
+# - TSAR: the observations file in <validation_dir>/TSAR/raw, 1970–2017 on 1 m levels, the profiles of the fields below
+#   at the middle of each region's box.
+# - UDASH: the yearly text files in <validation_dir>/UDASH/raw (the years of validation.toml), a few profiles a month
+#   at fixed places, some with missing salinity or flagged values, as the real files have.
+# - NOAA_CDR: the daily files of September 2005 (the tests' runs) on [sea_ice] every_days, on the product's 25 km polar
+#   stereographic grid, with its coast and pole-hole flags, in <validation_dir>/NOAA_CDR/raw.
 #
 # Everything is written where the real data would go (data_dir, validation_dir of the paths file), so the scripts run
 # unchanged.
@@ -26,9 +32,10 @@ using Dates, JLD2
 import Downloads
 
 const setting = lowercase(get(ENV, "PANARCTIC_SYNTHETIC_DATA", "true"))
-const datasets = setting == "true" ? ["glorys", "jra55", "woa23"] : strip.(split(setting, ","))
-issubset(datasets, ["glorys", "jra55", "woa23"]) ||
-    error("PANARCTIC_SYNTHETIC_DATA = \"$setting\": \"true\" or some of glorys, jra55, woa23 (comma-separated)")
+const all_datasets = ["glorys", "jra55", "woa23", "tsar", "udash", "noaa_cdr"]
+const datasets = setting == "true" ? all_datasets : strip.(split(setting, ","))
+issubset(datasets, all_datasets) ||
+    error("PANARCTIC_SYNTHETIC_DATA = \"$setting\": \"true\" or some of $(join(all_datasets, ", ")) (comma-separated)")
 
 #####
 ##### The sea floor: GLORYS's, at 1/2°
@@ -262,12 +269,142 @@ function write_woa23(raw, decades)
     end
 end
 
+#####
+##### TSAR: the observed profiles of the 4 regions
+#####
+
+# The middle of each region's box (diagnostics/regions.jl), and its name as the file has it
+const tsar_regions = [("Western Eurasian Basin", 27.5, 85.0), ("Eastern Eurasian Basin", 120.0, 80.0),
+                      ("Chukchi Sea", -172.0, 76.5), ("Beaufort Gyre", -140.0, 75.0)]
+
+function write_tsar(path)
+    years, depths = 1970:2017, 1.0:1000.0
+    width = maximum(length(name) for (name, _, _) in tsar_regions)
+    names = permutedims(reduce(hcat, [[collect(name); fill('\0', width - length(name))] for (name, _, _) in tsar_regions]))   # (region, character)
+    # (region, year, depth); missing below the sea floor; the 999 and 1000 m levels 28 °C, as in the real file
+    field(f) = with_missing([d ≥ 999 && f === temperature ? 28f0 : sea_floor(λ, φ) ≥ d ? Float32(f(λ, φ, d, Date(y, 7, 1))) : missing
+                             for (_, λ, φ) in tsar_regions, y in years, d in depths])
+    mkpath(dirname(path))
+    NCDataset(path * ".part", "c") do file
+        defVar(file, "region", names, ("region", "name_length"))
+        defVar(file, "year", Float64.(years), ("year",))
+        defVar(file, "depth", collect(depths), ("depth",))
+        defVar(file, "Observed_temp", field(temperature), ("region", "year", "depth"); fillvalue = -999f0)
+        defVar(file, "Observed_sal",  field(salinity),    ("region", "year", "depth"); fillvalue = -999f0)
+    end
+    mv(path * ".part", path; force = true)
+end
+
+#####
+##### UDASH: a few profiles a month
+#####
+
+const udash_places = [(10.0, 76.0), (30.0, 86.0), (120.0, 80.0), (-150.0, 76.0), (-5.0, 72.0), (40.0, 78.0)]
+const udash_depths = [1.0, 5, 10, 20, 30, 50, 75, 100, 150, 200, 300, 400, 500, 700, 1000, 1500, 2000, 2500]
+
+# One row per measurement, as ArcticOcean_phys_oce_<year>.txt: Prof_no Cruise Station Platform Type
+# yyyy-mm-ddThh:mm Longitude Latitude Pressure Depth QF Temp QF Sal QF Source DOI WMO_code. Among the profiles: one
+# without salinity (an XBT), one with a bad position, and flagged values
+function write_udash(path, year)
+    mkpath(dirname(path))
+    open(path * ".part", "w") do io
+        println(io, "Prof_no Cruise Station Platform Type yyyy-mm-ddThh:mm Longitude_[deg] Latitude_[deg] Pressure_[dbar] ",
+                    "Depth_[m] QF Temp_[°C] QF Salinity_[psu] QF Source DOI WMO_code")
+        profile = 0
+        for month in 1:12, (n, (λ, φ)) in enumerate(udash_places)
+            profile += 1
+            date = Date(year, month, 15)
+            position_flag = n == 6 && month == 1 ? 9 : 0
+            for d in udash_depths
+                sea_floor(λ, φ) ≥ d || break
+                T, S = temperature(λ, φ, d, date), salinity(λ, φ, d, date)
+                T_flag = d == 500 ? 3 : 0                    # an inversion, left out
+                S_value, S_flag = n == 5 ? (-999.0, 0) : (S, 0)
+                println(io, join((profile, "SYN$year", n, "ship", "CTD", Dates.format(date, "yyyy-mm-dd") * "T12:00",
+                                  λ, φ, d, d, position_flag, round(T; digits = 4), T_flag, round(S_value; digits = 4),
+                                  S_flag, "synthetic", "-", "-"), " "))
+            end
+        end
+    end
+    mv(path * ".part", path; force = true)
+end
+
+#####
+##### NOAA/NSIDC CDR: daily sea-ice concentration on the 25 km polar stereographic grid
+#####
+
+const cdr_x = collect(-3837500.0:25000.0:3737500.0)
+const cdr_y = collect(5837500.0:-25000.0:-5337500.0)
+
+# Longitude and latitude of a point of the NSIDC north polar stereographic grid (Hughes 1980 ellipsoid, true scale at
+# 70°N, central meridian 45°W): the inverse of validation/noaa_cdr.jl's cdr_projection, by bisection
+function cdr_lonlat(x, y)
+    a, e = 6378273.0, 0.081816153
+    t(ϕ) = tan(π/4 - ϕ/2) / ((1 - e * sin(ϕ)) / (1 + e * sin(ϕ)))^(e/2)
+    m(ϕ) = cos(ϕ) / sqrt(1 - e^2 * sin(ϕ)^2)
+    ρ(ϕ) = a * m(deg2rad(70)) * t(ϕ) / t(deg2rad(70))
+    target = hypot(x, y)
+    lo, hi = deg2rad(-10), π / 2   # ρ decreases northward
+    for _ in 1:60
+        mid = (lo + hi) / 2
+        ρ(mid) > target ? (lo = mid) : (hi = mid)
+    end
+    λ = mod(rad2deg(atan(x, -y)) - 45 + 180, 360) - 180
+    return λ, rad2deg((lo + hi) / 2)
+end
+
+function write_cdr(path, date)
+    lonlat = [cdr_lonlat(x, y) for x in cdr_x, y in cdr_y]
+    latitude = [φ for (_, φ) in lonlat]
+    # 2.51: the pole hole; 2.54: coast and land (as the product's flags, scaled by 0.01)
+    concentration = [φ ≥ 87.5 ? 2.51f0 : !isfinite(sea_floor(λ, φ)) ? 2.54f0 : Float32(ice_concentration(λ, φ, 0.0, date))
+                     for (λ, φ) in lonlat]
+    mkpath(dirname(path))
+    NCDataset(path * ".part", "c") do file
+        defVar(file, "xgrid", cdr_x, ("x",))
+        defVar(file, "ygrid", cdr_y, ("y",))
+        defVar(file, "latitude", latitude, ("x", "y"))
+        defVar(file, "cdr_seaice_conc", reshape(concentration, size(concentration)..., 1), ("x", "y", "tdim"))
+    end
+    mv(path * ".part", path; force = true)
+end
+
+#####
+##### Into the validation folder
+#####
+
+# The faked validation datasets of `validation` (validation.toml) into `raw(dataset)`, where validation/<dataset>.jl
+# looks for its downloads; what is already there is kept
+function write_validation_data(raw, validation)
+    options = validation["datasets"]
+    wanted(dataset) = lowercase(dataset) in datasets && haskey(options, dataset)
+
+    wanted("WOA23") && write_woa23(raw("WOA23"), keys(options["WOA23"]["decades"]))
+
+    tsar = joinpath(raw("TSAR"), "TS_Arctic_Regions_Observed_1970_2017.nc")
+    wanted("TSAR") && !isfile(tsar) && write_tsar(tsar)
+
+    if wanted("UDASH")
+        years = options["UDASH"]["years"]
+        for year in first(years):last(years)
+            file = joinpath(raw("UDASH"), "ArcticOcean_phys_oce_$year.txt")
+            isfile(file) || write_udash(file, year)
+        end
+    end
+
+    if wanted("NOAA_CDR")
+        every = Int(validation["sea_ice"]["every_days"])
+        for day in Date(2005, 9, 1):Day(1):Date(2005, 9, 30)
+            mod(Dates.value(day - Date(2000, 1, 1)), every) == 0 || continue
+            file = joinpath(raw("NOAA_CDR"), "seaice_conc_daily_nh_f13_$(Dates.format(day, "yyyymmdd"))_v04r00.nc")
+            isfile(file) || write_cdr(file, day)
+        end
+    end
+end
+
 end # module SyntheticData
 
-# WOA23 into the validation folder of the paths file (as validation_config.jl finds it), for the decades of validation.toml
-"woa23" in SyntheticData.datasets && let
-    validation = TOML.parsefile(get(ENV, "PANARCTIC_VALIDATION", joinpath(@__DIR__, "..", "validation.toml")))
-    raw = joinpath(abspath(get(paths, "validation_dir", "validation_data")), "WOA23", "raw")
-    SyntheticData.write_woa23(raw, keys(validation["datasets"]["WOA23"]["decades"]))
-end
+# The validation datasets into the validation folder of the paths file (as validation_config.jl finds it)
+SyntheticData.write_validation_data(dataset -> joinpath(abspath(get(paths, "validation_dir", "validation_data")), dataset, "raw"),
+                                    TOML.parsefile(get(ENV, "PANARCTIC_VALIDATION", joinpath(@__DIR__, "..", "validation.toml"))))
 @info "Synthetic data (test/synthetic_data.jl): $(join(uppercase.(SyntheticData.datasets), ", "))"

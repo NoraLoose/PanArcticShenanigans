@@ -34,8 +34,8 @@ function woa_available(variable, decade, period; south)
     file  = woa_filename(variable, decade, period)
     cache = joinpath(woa_dir, decade, replace(file, ".nc" => "_an_$(south)N.jld2"))
     (isfile(cache) || isfile(joinpath(woa_dir, decade, file))) && return true
-    response = Downloads.request(woa_file_url(variable, decade, period); method = "HEAD", throw = false)
-    return response isa Downloads.Response && response.status == 200
+    response = Downloads.request(woa_file_url(variable, decade, period); method = "HEAD", throw = false)   # COV_EXCL_LINE: downloads, faked by the tests (test/synthetic_data.jl)
+    return response isa Downloads.Response && response.status == 200                                  # COV_EXCL_LINE
 end
 
 """
@@ -51,7 +51,7 @@ function read_woa(variable, decade, period; south)
     isfile(cache) && return jldopen(f -> (; lon = f["lon"], lat = f["lat"], depth = f["depth"], data = f["data"]), cache)
 
     path = joinpath(woa_dir, decade, file)
-    if !isfile(path)
+    if !isfile(path)   # COV_EXCL_START: downloads, faked by the tests (test/synthetic_data.jl)
         url = woa_file_url(variable, decade, period)
         @info "Downloading $url"
         for attempt in 1:5   # NCEI's server stalls now and then
@@ -65,7 +65,7 @@ function read_woa(variable, decade, period; south)
             end
         end
         mv(path * ".part", path; force = true)
-    end
+    end                # COV_EXCL_STOP
 
     ds  = Dataset(path)
     var = ds["$(variable)_an"]

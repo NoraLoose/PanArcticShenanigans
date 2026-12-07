@@ -14,6 +14,6 @@ data_dir = paths["data_dir"]
 dir_kw   = isempty(data_dir) ? (;) : (; dir = data_dir)
 
 # The tests (test/runtests.jl) set PANARCTIC_SYNTHETIC_DATA, so that every script, and the scripts those start, read
-# small synthetic GLORYS, JRA55 and WOA23 files instead of downloading the real ones (test/synthetic_data.jl)
+# small synthetic files of the datasets instead of downloading the real ones (test/synthetic_data.jl)
 get(ENV, "PANARCTIC_SYNTHETIC_DATA", "false") != "false" && !isdefined(Main, :SyntheticData) &&
     include(joinpath(@__DIR__, "test", "synthetic_data.jl"))
