@@ -1,0 +1,88 @@
+# Test groups of test/runtests.jl, one job each, in parallel (called by CI.yml): on synthetic data, with line coverage
+# for Codecov. With share_output, each job's model output (test/work/output) is kept as an artifact for the jobs after
+# it; with use_output, those artifacts are downloaded first, so that the jobs analyse that output instead of running the
+# model again (PANARCTIC_KEEP_OUTPUT). A job whose output is missing (its model job failed) runs the model itself.
+name: Test groups
+
+on:
+  workflow_call:
+    inputs:
+      groups:
+        description: The test groups, as a JSON list
+        required: true
+        type: string
+      share_output:
+        type: boolean
+        default: false
+      use_output:
+        type: boolean
+        default: false
+    secrets:
+      CODECOV_TOKEN:
+        required: false
+
+jobs:
+  test:
+    name: ${{ matrix.group }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120   # the first run, with no package cache yet, also precompiles everything
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(inputs.groups) }}
+    env:
+      JULIA_NUM_THREADS: 4
+      PANARCTIC_TESTS: ${{ matrix.group }}
+      PANARCTIC_TEST_DIR: ${{ github.workspace }}/test/work
+      PANARCTIC_KEEP_OUTPUT: ${{ inputs.use_output }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.13'
+      - uses: julia-actions/cache@v2   # packages and their precompiled images
+      - name: Install packages
+        run: julia --project=. -e 'using Pkg; Pkg.instantiate(); Pkg.precompile()'
+      - name: Synthetic data cache   # written by test/synthetic_data.jl; kept until that or the fixture changes
+        uses: actions/cache@v4
+        with:
+          path: test/work/data
+          key: synthetic-data-${{ matrix.group }}-${{ hashFiles('test/synthetic_data.jl', 'test/data/*') }}
+      - name: The model output of the jobs before
+        if: inputs.use_output
+        continue-on-error: true   # without it, the tests run the model themselves
+        uses: actions/download-artifact@v4
+        with:
+          pattern: model-output-*
+          merge-multiple: true
+          path: test/work/output
+      - name: Tests
+        timeout-minutes: 40   # the aim is under 30
+        run: julia --code-coverage=@${{ github.workspace }} --project=. test/runtests.jl
+      - name: Keep the model output for the jobs after
+        if: inputs.share_output
+        uses: actions/upload-artifact@v4
+        with:
+          name: model-output-${{ matrix.group }}
+          path: test/work/output
+          retention-days: 1
+      - name: Coverage
+        if: always()
+        run: julia -e 'using Pkg; Pkg.activate(temp = true); Pkg.add("CoverageTools"); include("test/coverage.jl")'
+      - uses: codecov/codecov-action@v5
+        if: always()
+        with:
+          files: lcov.info
+          flags: ${{ matrix.group }}
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
+      - name: Keep the figures and the run's monitor and tables
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ matrix.group }}
+          path: |
+            test/work/figures
+            test/work/output/*/*.csv
+            test/work/output/*/*.md
+          if-no-files-found: ignore

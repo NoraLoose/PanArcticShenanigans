@@ -1,5 +1,6 @@
-# ci_variant.toml continued from its latest checkpoint (day 1) to noon on 6 September (restart = true): the restart path
-# of panarctic.jl, with the variant's options. Same experiment, so it appends to the output of ci_variant.toml.
+# ci_variant.toml continued from its latest checkpoint (day 2) to 8 September (restart = true): the restart path of
+# panarctic.jl, with the variant's options (group restart). Same experiment, so it appends to the output of
+# ci_variant.toml.
 
 architecture = "CPU"
 experiment   = "ci_variant"
@@ -13,7 +14,7 @@ bottom           = "full"
 
 [time]
 start_date = 2005-09-05
-end_date   = 2005-09-06T12:00
+end_date   = 2005-09-08
 dt_minutes = 20
 
 [atmosphere]
@@ -22,7 +23,7 @@ pressure          = true
 inverse_barometer = true
 
 [output]
-average_hours   = 12
+average_hours   = 24
 checkpoint_days = 0.5   # for the restart test (ci_variant_restart.toml)
 restart         = true
 monitor_hours   = 0

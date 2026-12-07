@@ -2,9 +2,10 @@
 #
 #   julia --project=. test/unit.jl test/configs/ci.toml
 #
-# Configuration and paths, the domain, the transport sections and formulas, the regions, the content and profile
-# diagnostics, and the validation settings. The numbers are checked on a small latitude-longitude box with a flat
-# bottom, where they are known exactly.
+# Configuration and paths, the domain, the transport sections and formulas, the regions, the content, profile and sea-ice
+# diagnostics, the validation datasets' own formulas (UDASH's levels, the CDR's projection), and the validation
+# settings. The numbers are checked on a small latitude-longitude box with a flat bottom, or on hand-made arrays, where
+# they are known exactly.
 
 include("../config.jl")
 include("../domain.jl")
@@ -13,7 +14,10 @@ include("../validation_config.jl")
 include("../diagnostics/regions.jl")
 include("../diagnostics/ocean_content.jl")
 include("../diagnostics/ts_profiles.jl")
+include("../diagnostics/sea_ice.jl")
 include("../validation/glorys.jl")   # level_interfaces
+include("../validation/udash.jl")
+include("../validation/noaa_cdr.jl")
 
 using Test, Dates
 using Oceananigans.Operators: Δyᶠᶜᶜ, Δxᶜᶠᶜ
@@ -163,6 +167,66 @@ end
     @test all(profiles.temperature[:, occupied] .≈ T₀ + 2)
     @test all(profiles.salinity[:, occupied] .≈ S₀ - 1)
     @test all(isnan, profiles.temperature[:, .!occupied])
+end
+
+@testset "Sea ice" begin
+    # Four columns of 1 m² in one region, a fifth outside it; ice of 0.5 (below the threshold) and 0.8
+    area    = ones(5, 1)
+    regions = (; codes = ["R", "EMPTY"], masks = Dict("R" => BitMatrix(reshape([1, 1, 1, 1, 0], 5, 1)),
+                                                       "EMPTY" => falses(5, 1)))
+    ℵ     = reshape([0.0, 0.1, 0.5, 0.8, 1.0], 5, 1)
+    h     = reshape([0.0, 1.0, 2.0, 3.0, 9.0], 5, 1)
+    speed = reshape([0.0, 0.2, 0.2, 0.4, 9.0], 5, 1)
+    stats = sea_ice_statistics(area, ℵ, h, speed, regions; extent_threshold = 0.15)
+    @test stats.area[1]       ≈ 0.1 + 0.5 + 0.8
+    @test stats.extent[1]     ≈ 2                          # the cells of 0.5 and 0.8
+    @test stats.volume[1]     ≈ 0.1 * 1 + 0.5 * 2 + 0.8 * 3
+    @test stats.thickness[1]  ≈ stats.volume[1] / stats.area[1]
+    @test stats.mean_speed[1] ≈ 0.3                        # over the two cells of the extent
+    @test stats.area[2] == 0 && isnan(stats.thickness[2]) && isnan(stats.mean_speed[2])
+
+    # Without thickness and speed (the CDR), and only where the observation is valid
+    valid = BitMatrix(reshape([1, 1, 0, 1, 1], 5, 1))
+    stats = sea_ice_statistics(area, ℵ, nothing, nothing, regions; extent_threshold = 0.15, valid)
+    @test stats.area[1] ≈ 0.1 + 0.8 && stats.extent[1] ≈ 1
+    @test isnan(stats.volume[1]) && isnan(stats.mean_speed[1])
+
+    # Not a number, or out of range: no ice
+    stats = sea_ice_statistics(area, reshape([NaN, -1, 2, 0, 0], 5, 1), h, speed, regions; extent_threshold = 0.15)
+    @test stats.area[1] ≈ 1 && stats.extent[1] ≈ 1
+
+    # Saved arrays, with and without halos: centres, and faces at the centres
+    a = reshape(Float32.(1:20), 4, 5, 1)                   # 2 × 3 interior with a halo of 1
+    @test saved_centres(a, 2, 3) == [6 10 14; 7 11 15]
+    @test saved_centres(a[2:3, 2:4, :], 2, 3) == saved_centres(a, 2, 3)
+    u = reshape(Float64.(1:12), 3, 4)                      # the 3 x-faces of 2 cells, in 4 rows
+    @test saved_faces_at_centres(u, 2, 4, 1) == (u[1:2, :] .+ u[2:3, :]) ./ 2
+    @test saved_faces_at_centres(u[1:2, :], 2, 4, 1) == u[1:2, :]   # no face beyond the last cell
+    @test saved_ice_speed(fill(3.0, 2, 2), fill(4.0, 2, 2), 2, 2) == fill(5.0, 2, 2)
+end
+
+@testset "UDASH levels" begin
+    levels = [0.0, 5, 10, 20, 50, 100]
+    # Linear between observations close enough, and the shallowest value up to the surface
+    @test udash_levels([2.0, 20.0], [1.0, 2.0], levels)[1:4] ≈ [1, 1 + 3/18, 1 + 8/18, 2]
+    @test isnan(udash_levels([2.0, 20.0], [1.0, 2.0], levels)[5])          # below the deepest observation
+    @test all(isnan, udash_levels([2.0, 30.0], [1.0, 2.0], levels)[2:4])   # 28 m apart: more than 20 m
+    @test all(isnan, udash_levels([30.0, 200.0], [1.0, 2.0], levels)[[1, 5, 6]])   # too deep for the surface; 170 m apart
+    @test udash_levels([20.0], [3.0], levels)[4] == 3                       # one observation, on a level
+    @test all(isnan, udash_levels([NaN], [1.0], levels))
+    @test udash_levels([10.0, 10.0, 20.0], [1.0, 9.0, 2.0], levels)[3] == 1 # one value per depth, the first
+end
+
+@testset "NOAA/NSIDC CDR projection" begin
+    @test all(abs.(cdr_projection(0.0, 90.0)) .< 1e-6)                     # the pole at the origin
+    x, y = cdr_projection(-45.0, 70.0)                                      # the central meridian: straight down in y
+    @test abs(x) < 1e-6 && y < 0
+    x, y = cdr_projection(45.0, 70.0)                                       # 90° east of it: along x
+    @test x > 0 && abs(y) < 1e-6
+    observed = (; concentration = [0.1 0.2; 0.3 0.4], x = [-25000.0, 0.0], y = [0.0, -25000.0], latitude = nothing)
+    cell_x, cell_y = cdr_columns(observed, fill(0.0, 1, 1), fill(90.0, 1, 1), trues(1, 1))
+    @test (cell_x[1], cell_y[1]) == (2, 1)                                  # the pole: x = 0, y = 0
+    @test cdr_on_columns(observed, cell_x, cell_y) == fill(0.3, 1, 1)
 end
 
 @testset "Validation settings" begin

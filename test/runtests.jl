@@ -7,32 +7,42 @@
 # The groups, each a job of its own on GitHub (.github/workflows/CI.yml), so that they run in parallel:
 #
 #   unit             unit tests (test/unit.jl), and the validation datasets' diagnostics that need no run
-#   model            the main run (test/configs/ci.toml) and its restart, the offline transports
-#   variant          the other options of panarctic.jl (test/configs/ci_variant.toml), and a restart
-#   validation       the main run, then compare_with_validation.jl for it
-#   validation_runs  the main run, then compare_with_validation.jl for it and a copy of it together (two runs)
-#   figures          the main run, then the plotting scripts
+#   model            the main run (test/configs/ci.toml), the offline transports
+#   variant          the other options of panarctic.jl (test/configs/ci_variant.toml), the offline transports, and its
+#                    restart (ci_variant_restart.toml)
+#   validation       compare_with_validation.jl for the main run
+#   validation_runs  compare_with_validation.jl for the main run and the variant together (two runs)
+#   figures          the plotting scripts, on the main run
+#   restart          the main run's restart from its day-2 checkpoint (ci_restart.toml); last, as it appends to the
+#                    main run's output
 #
-# Nearly all of a group's time is compiling, about 15 minutes for the model: model time costs little. Groups that need
-# the main run's output make it themselves (once, if several are run together), rather than waiting for another job, and
-# compare_with_validation.jl runs its steps in its own process (PANARCTIC_IN_PROCESS), so that they compile once.
+# Nearly all of a group's time is compiling, about 15 minutes for the model: model time costs little. So each model run
+# is made once (model_run): on GitHub by the jobs of the groups model and variant, whose output the other jobs download
+# (PANARCTIC_KEEP_OUTPUT), and locally by the first group that needs it. compare_with_validation.jl runs its steps in its
+# own process (PANARCTIC_IN_PROCESS), so that they compile once.
 #
 # Each script runs as its own Julia process, with the command line a user would type, so this also checks the scripts
 # end to end. With `julia --code-coverage=@<repo>` the scripts' coverage is recorded too (the processes inherit it).
 # Everything goes to PANARCTIC_TEST_DIR (default test/work): the synthetic data (kept between runs), the output, figures
-# and validation diagnostics (cleared at the start).
+# and validation diagnostics (cleared at the start; the output not with PANARCTIC_KEEP_OUTPUT=true).
 
 include("common.jl")   # repo, work, julia(), the folders of the run outputs
-const all_groups = ["unit", "model", "variant", "validation", "validation_runs", "figures"]
+const all_groups = ["unit", "model", "variant", "validation", "validation_runs", "figures", "restart"]
 const groups = split(get(ENV, "PANARCTIC_TESTS", join(all_groups, ",")), ",")
 issubset(groups, all_groups) || error("PANARCTIC_TESTS = $(join(groups, ",")): some of $(join(all_groups, ", "))")
-setup_test_folders!(get(ENV, "PANARCTIC_TEST_DIR", joinpath(@__DIR__, "work")); synthetic = "true")
+const keep_output = get(ENV, "PANARCTIC_KEEP_OUTPUT", "false") == "true"
+setup_test_folders!(get(ENV, "PANARCTIC_TEST_DIR", joinpath(@__DIR__, "work")); synthetic = "true", keep_output)
 
-# The main run's output, made once: tested in group model, needed by validation and figures
-main_run_ok = Ref{Union{Nothing, Bool}}(nothing)
-function main_run()
-    isnothing(main_run_ok[]) && (main_run_ok[] = julia("panarctic.jl", config("ci")))
-    return main_run_ok[]
+# The model runs that the other groups analyse, ci (the main run) and ci_variant, each made once: true if it succeeded.
+# With PANARCTIC_KEEP_OUTPUT=true (the analysis jobs on GitHub, which download the output of the model jobs) a run whose
+# output is already there is not made again.
+const model_runs = Dict{String, Bool}()
+model_run(name) = get!(model_runs, name) do
+    if keep_output && isfile(joinpath(output(name), "arctic_ocean.jld2"))
+        @info "The output of $name is already there ($(output(name))): not run again"
+        return true
+    end
+    return julia("panarctic.jl", config(name))
 end
 
 @testset "PanArcticShenanigans" begin
@@ -55,18 +65,16 @@ end
 end
 
 "model" in groups && @testset "Model" begin
-    @testset "Run and restart (panarctic.jl)" begin
-        # The run, then its restart from the latest checkpoint (day 2) to 2.5 days, in one process: compiled once
-        @test julia("test/run_in_process.jl", "panarctic.jl", config("ci"), "--", "panarctic.jl", config("ci_restart"))
+    @testset "Run (panarctic.jl)" begin
+        @test model_run("ci")
         for file in ("arctic_ocean.jld2", "arctic_sea_ice.jld2", "arctic_transports.jld2", "monitor.csv",
                      "config.toml", "paths.toml", "sections.toml")
             @test isfile(joinpath(output("ci"), file))
         end
-        @test isfile(joinpath(output("ci"), "arctic_checkpoint_iteration144.jld2"))   # day 2, where the restart starts
+        @test isfile(joinpath(output("ci"), "arctic_checkpoint_iteration144.jld2"))   # day 2
         ocean = joinpath(output("ci"), "arctic_ocean.jld2")
-        @test saved_times(ocean) == 6                        # the initial state, four 12-hour averages and the restart's
+        @test saved_times(ocean) == 5                        # the initial state and four 12-hour averages
         @test all_finite(ocean, "T") && all_finite(ocean, "S") && all_finite(ocean, "u")
-        @test TOML.parsefile(joinpath(output("ci"), "config.toml"))["output"]["restart"]   # the latest run's config
         T, S = last_saved(ocean, "T"), last_saved(ocean, "S")
         @test -3 < minimum(T) && maximum(T) < 25
         @test 0 ≤ minimum(S) && maximum(S) < 40
@@ -90,10 +98,11 @@ end
 "variant" in groups && @testset "Other options of panarctic.jl" begin
     ocean = joinpath(output("ci_variant"), "arctic_ocean.jld2")
     @testset "Run" begin
-        @test julia("panarctic.jl", config("ci_variant"))
-        @test isfile(ocean) && saved_times(ocean) == 3                            # the initial state and two 12-hour averages
-        @test all(isfinite, last_saved(ocean, "T"))
-        @test isfile(joinpath(output("ci_variant"), "arctic_checkpoint_iteration72.jld2"))   # day 1
+        @test model_run("ci_variant")
+        @test isfile(ocean) && saved_times(ocean) == 3                            # the initial state and two daily averages
+        @test all_finite(ocean, "T") && all_finite(ocean, "S")
+        @test isfile(joinpath(output("ci_variant"), "arctic_checkpoint_iteration36.jld2"))    # 12 hours
+        @test isfile(joinpath(output("ci_variant"), "arctic_checkpoint_iteration144.jld2"))   # day 2, where the restart starts
         @test !isfile(joinpath(output("ci_variant"), "arctic_transports.jld2"))   # online = false
         @test !isfile(joinpath(output("ci_variant"), "monitor.csv"))              # monitor_hours = 0
     end
@@ -103,9 +112,11 @@ end
         @test isfile(joinpath(output("ci_variant"), "arctic_transports_offline.jld2"))
     end
 
+    # Its own Julia process: in this group's process it would not save compiling, as panarctic.jl defines the model's
+    # functions and types anew in each module, and so compiles the model again
     @testset "Restart from the latest checkpoint" begin
         @test julia("panarctic.jl", config("ci_variant_restart"))
-        @test saved_times(ocean) == 4                        # 12 more hours, appended
+        @test saved_times(ocean) == 4                        # a day more, appended
         @test all_finite(ocean, "T")
         @test TOML.parsefile(joinpath(output("ci_variant"), "config.toml"))["output"]["restart"]   # the latest run's config
     end
@@ -114,19 +125,25 @@ end
 in_process = ("PANARCTIC_IN_PROCESS" => "true",)   # compare_with_validation.jl: its steps in its own process
 
 "validation" in groups && @testset "Validation of one run" begin
-    @test main_run()
+    @test model_run("ci")
     @testset "compare_with_validation.jl" begin
         @test julia("analysis/compare_with_validation.jl", config("ci"); env = in_process)
         validation = joinpath(work, "validation")
         @test isfile(joinpath(validation, "WOA23", "ocean_content", "pan", "A5B4.jld2"))
         @test isfile(joinpath(validation, "WOA23", "ts_profiles", "tsar", "8594.jld2"))   # a decade without monthly ones
         @test isfile(joinpath(validation, "GLORYS", "ts_profiles", "tsar", "2005-09-05.jld2"))
+        @test isfile(joinpath(validation, "GLORYS", "sea_ice", "pan", "2005-09-06.jld2"))        # a day of every_days
         @test length(readdir(joinpath(validation, "GLORYS", "transports"))) == 1
+        @test isfile(joinpath(validation, "TSAR", "ts_profiles", "tsar", "1970-2017.jld2"))
+        @test isfile(joinpath(validation, "UDASH", "ts_profiles", "pan", "2005.jld2"))           # the run's year
         @test isfile(joinpath(output("ci"), "ocean_content_pan.jld2"))
         @test isfile(joinpath(output("ci"), "ts_profiles_tsar.jld2"))
+        @test isfile(joinpath(output("ci"), "sea_ice_pan.jld2"))
+        @test !isfile(joinpath(output("ci"), "sea_ice_cdr_pan.jld2"))   # 12-hour averages: no comparison with the CDR
         @test isfile(joinpath(output("ci"), "tsubouchi_comparison.md"))
         for figure in ("heat_content_pan.png", "freshwater_content_tsar.png", "temperature_profiles_pan.png",
-                       "salinity_profiles_tsar.png", "gateway_transports.png", "tsubouchi_comparison.png")
+                       "salinity_profiles_tsar.png", "sea_ice_extent_pan.png", "sea_ice_speed_tsar.png",
+                       "gateway_transports.png", "tsubouchi_comparison.png")
             @test isfile(joinpath(figures("ci"), figure))
         end
         # Everything is there now: a second call computes nothing, and without figures stops there
@@ -135,30 +152,31 @@ in_process = ("PANARCTIC_IN_PROCESS" => "true",)   # compare_with_validation.jl:
 end
 
 "validation_runs" in groups && @testset "Validation of two runs together" begin
-    @test main_run()
+    @test model_run("ci") && model_run("ci_variant")
     @testset "compare_with_validation.jl" begin
-        # The second run: a copy of the main run's output under another name, without online transports
-        mkpath(output("ci_twin"))
-        for file in ("arctic_ocean.jld2", "arctic_sea_ice.jld2")
-            cp(joinpath(output("ci"), file), joinpath(output("ci_twin"), file); force = true)
-        end
-        @test julia("analysis/compare_with_validation.jl", config("ci"), config("ci_twin"),
+        # The variant: other options, daily averages, a day longer (its restart), no online transports
+        @test julia("analysis/compare_with_validation.jl", config("ci"), config("ci_variant"),
                     "--colors", "red,royalblue", "--from", "2005-09-05", "--to", "2005-09-06"; env = in_process)
         @test isfile(joinpath(figures("ci"), "tsubouchi_comparison.png"))
-        compare = figures("compare_ci_ci_twin")
-        @test isfile(joinpath(compare, "heat_content_pan.png"))
-        @test isfile(joinpath(compare, "temperature_profiles_tsar.png"))
-        @test isfile(joinpath(figures("ci_twin"), "heat_content_pan.png"))
-        @test !isfile(joinpath(figures("ci_twin"), "gateway_transports.png"))       # no online transports
-        @test !isfile(joinpath(figures("ci_twin"), "tsubouchi_comparison.png"))
-        @test !julia("plotting/ocean_content.jl", config("ci"), config("ci_twin"), "--colors", "red")   # one colour, two runs
+        compare = figures("compare_ci_ci_variant")
+        for figure in ("heat_content_pan.png", "temperature_profiles_tsar.png", "sea_ice_extent_pan.png")
+            @test isfile(joinpath(compare, figure))
+        end
+        @test isfile(joinpath(figures("ci_variant"), "heat_content_pan.png"))
+        @test !isfile(joinpath(figures("ci_variant"), "gateway_transports.png"))       # no online transports
+        @test !isfile(joinpath(figures("ci_variant"), "tsubouchi_comparison.png"))
+        # Daily averages: its sea ice against the NOAA/NSIDC CDR, on 6 September
+        jldopen(joinpath(output("ci_variant"), "sea_ice_cdr_pan.jld2")) do file
+            @test length(file["dates"]) == 1
+        end
+        @test !julia("plotting/ocean_content.jl", config("ci"), config("ci_variant"), "--colors", "red")   # one colour, two runs
         @test julia("analysis/ocean_diagnostics.jl", config("ci"), "--only", "content")
         @test !julia("analysis/ocean_diagnostics.jl", config("ci"), "--only", "everything")
     end
 end
 
 "figures" in groups && @testset "Figures" begin
-    @test main_run()
+    @test model_run("ci")
     for (script, files) in (("plotting/bathymetry.jl",          ["bathymetry.png"]),
                             ("plotting/grid_spacing.jl",        ["grid_spacing.png"]),
                             ("plotting/regions.jl",             ["regions_pan.png", "regions_tsar.png"]),
@@ -174,6 +192,18 @@ end
             end
         end
     end
+end
+
+# Last: the restart appends to the main run's output, which the groups above expect as the run left it
+"restart" in groups && @testset "Restart of the main run (panarctic.jl)" begin
+    @test model_run("ci")
+    # From the latest checkpoint (day 2) to 2.5 days, the net inflow following GLORYS's tendency too
+    @test julia("panarctic.jl", config("ci_restart"))
+    ocean = joinpath(output("ci"), "arctic_ocean.jld2")
+    @test saved_times(ocean) == 6                        # the initial state, four 12-hour averages and the restart's
+    @test all_finite(ocean, "T") && all_finite(ocean, "S") && all_finite(ocean, "u")
+    @test all_finite(joinpath(output("ci"), "arctic_sea_ice.jld2"), "h")
+    @test TOML.parsefile(joinpath(output("ci"), "config.toml"))["output"]["restart"]   # the latest run's config
 end
 
 end

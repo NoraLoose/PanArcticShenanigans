@@ -1,7 +1,8 @@
-# The other branches of panarctic.jl and setup.jl, a day on the synthetic data (test/runtests.jl): whole bottom cells,
-# JRA55's sea-level pressure with the inverse barometer, the repeat-year JRA55, a constant net inflow instead of
-# following GLORYS's volume, no relaxation band, no monitor and no online transports, and checkpoints every 12 hours,
-# from which ci_variant_restart.toml continues.
+# The other branches of panarctic.jl and setup.jl, the same two days as ci.toml on the synthetic data
+# (test/runtests.jl): whole bottom cells, JRA55's sea-level pressure with the inverse barometer, the repeat-year JRA55,
+# a constant net inflow instead of following GLORYS's volume, no relaxation band, no monitor, no online transports,
+# daily averages (so that its sea ice is compared with the NOAA/NSIDC CDR, on 6 September) and checkpoints every 12
+# hours, from which ci_variant_restart.toml continues. Compared with ci.toml as a second run (group validation_runs).
 
 architecture = "CPU"
 experiment   = "ci_variant"
@@ -15,7 +16,7 @@ bottom           = "full"
 
 [time]
 start_date = 2005-09-05
-end_date   = 2005-09-06
+end_date   = 2005-09-07
 dt_minutes = 20
 
 [atmosphere]
@@ -24,7 +25,7 @@ pressure          = true
 inverse_barometer = true
 
 [output]
-average_hours   = 12
+average_hours   = 24
 checkpoint_days = 0.5   # for the restart test (ci_variant_restart.toml)
 restart         = false
 monitor_hours   = 0

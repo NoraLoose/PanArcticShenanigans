@@ -1,5 +1,6 @@
 # ci.toml continued from its latest checkpoint (day 2) to noon on 7 September (restart = true): the restart path of
-# panarctic.jl with the standard options (test/runtests.jl, group model). Same experiment, so it appends to the output
+# panarctic.jl with the standard options (test/runtests.jl, group restart), and the net inflow following GLORYS's
+# tendency too (follow_glorys_tendency, the one option ci.toml leaves off). Same experiment, so it appends to the output
 # of ci.toml.
 
 architecture = "CPU"
@@ -39,5 +40,5 @@ tracer_inflow_km          = 20
 relaxation_hours          = 6
 follow_glorys_volume      = true
 volume_relaxation_days    = 1
-follow_glorys_tendency    = false
+follow_glorys_tendency    = true
 net_inflow_depth_exponent = 0.5

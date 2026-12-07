@@ -88,7 +88,7 @@ julia +1.13 --project=. plotting/transport_sections.jl  [config.toml]   # transp
 ## Tests
 
 The tests run the model on the CPU, the analysis, the validation and the figures on small synthetic data (no GPU, no
-downloads, no accounts), on every pull request ([CI](.github/workflows/CI.yml), six jobs in parallel, with coverage on
+downloads, no accounts), on every pull request ([CI](.github/workflows/CI.yml), seven jobs in parallel, with coverage on
 [Codecov](https://codecov.io/gh/NoraLoose/PanArcticShenanigans)):
 
 ```bash
@@ -100,3 +100,5 @@ Output goes to `test/work/` (`PANARCTIC_TEST_DIR` to change it). The synthetic d
 [`test/synthetic_data.jl`](test/synthetic_data.jl), the test configs in [`test/configs/`](test/configs). Once a week (and
 by hand), [Real data](.github/workflows/real-data.yml) runs the model and its comparison with GLORYS on the real GLORYS
 ([`test/real_data.jl`](test/real_data.jl); needs the Copernicus Marine secrets).
+
+What the tests cover and where to add one: [`test/README.md`](test/README.md).

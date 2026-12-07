@@ -6,15 +6,16 @@ const repo = dirname(@__DIR__)
 work = ""   # set by setup_test_folders!
 
 """
-    setup_test_folders!(dir; synthetic)
+    setup_test_folders!(dir; synthetic, keep_output = false)
 
 Make `dir` the folder of everything the tests write: a paths file there (PANARCTIC_PATHS) with the data, output,
-figure and validation folders in it, the last three cleared (the data, synthetic or downloaded, are kept between runs).
-`synthetic` is PANARCTIC_SYNTHETIC_DATA: "true", or the datasets to fake (test/synthetic_data.jl).
+figure and validation folders in it, the last three cleared (the data, synthetic or downloaded, are kept between runs;
+the output too with `keep_output`, for model output made by another job). `synthetic` is PANARCTIC_SYNTHETIC_DATA:
+"true", or the datasets to fake (test/synthetic_data.jl).
 """
-function setup_test_folders!(dir; synthetic)
+function setup_test_folders!(dir; synthetic, keep_output = false)
     global work = abspath(dir)
-    for folder in ("output", "figures", "validation")
+    for folder in (keep_output ? ("figures", "validation") : ("output", "figures", "validation"))
         rm(joinpath(work, folder); recursive = true, force = true)
     end
     paths_file = joinpath(mkpath(work), "paths.toml")
