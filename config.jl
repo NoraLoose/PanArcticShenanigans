@@ -15,6 +15,11 @@ include("paths.jl")   # paths (paths.toml or paths_local.toml), data_dir, dir_kw
 haskey(config, "paths") &&
     @warn "$config_file has a [paths] section, which is no longer read: the folders come from $paths_file"
 
+# The atmosphere forcing the run, for its own dates: "jra55" (MultiYearJRA55). "era5" is still to add.
+atmosphere_config = get(config, "atmosphere", Dict{String, Any}())
+atmosphere_forcing = lowercase(get(atmosphere_config, "forcing", "jra55"))
+atmosphere_forcing in ("jra55",) || error("Unknown [atmosphere] forcing \"$atmosphere_forcing\" in $config_file; use \"jra55\"")
+
 experiment = get(config, "experiment", "")   # "" (or no setting): directly in output_dir and figure_dir
 output_dir = mkpath(joinpath(paths["output_dir"], experiment))   # model output
 figure_dir = mkpath(joinpath(paths["figure_dir"], experiment))   # figures and movies

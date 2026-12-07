@@ -123,13 +123,13 @@ end
 # so that the gauges are corrected with the pressure of the same weather that drives the model's winds; any good
 # analysis would do for the correction itself. Interpolated bilinearly to the station and linearly in time to the window
 # means at `ends` (the mean of the window's start and end values), with ⟨pᵃ⟩ the station's mean over `ends`. A matrix
-# (window, station) in m. "JRA55": MultiYearJRA55's 3-hourly pressure, from NumericalEarth's download cache (downloaded
+# (window, station) in m. "jra55": MultiYearJRA55's 3-hourly pressure, from NumericalEarth's download cache (downloaded
 # if missing). ERA5 (NumericalEarth's :mean_sea_level_pressure) is still to add, with the run's ERA5 forcing.
 
 const ρ₀g = 1026 * 9.81
 
-function kartverket_inverse_barometer(stations, ends, window; atmosphere = "JRA55", dir_kw = (;))
-    atmosphere == "JRA55" ||
+function kartverket_inverse_barometer(stations, ends, window; atmosphere = "jra55", dir_kw = (;))
+    lowercase(atmosphere) == "jra55" ||
         error("The inverse barometer from $atmosphere's pressure is not there yet: add it to validation/kartverket.jl")
     years = Dates.year(first(ends) - window):Dates.year(last(ends))
     times, pressure = DateTime[], Matrix{Float64}(undef, 0, length(stations))

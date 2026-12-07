@@ -5,13 +5,13 @@
 #
 # Reads the hourly (or [output] free_surface_hours) means of η in arctic_free_surface.jld2 from `output_dir`, written
 # by panarctic.jl with [output] free_surface_hours > 0. Downloads what is missing of the observations (Kartverket) and
-# of JRA55's sea-level pressure (NumericalEarth's cache, as the run's forcing), so on a cluster run it where there is
+# of the sea-level pressure of the run's [atmosphere] forcing (NumericalEarth's cache), so on a cluster run it where there is
 # internet (a login node) the first time.
 #
 # For each station, the model's η in the nearest wet cell is compared with the observed residual, observation − tidal
 # prediction (the astronomical tide only), averaged over the same windows. The run's ocean feels no air pressure
 # ([atmosphere] pressure = false), so the inverse barometer is subtracted from that residual, computed from the pressure
-# of the atmosphere that forces the run (JRA55 for now); with pressure = true it is kept. The mean of each series over
+# of the atmosphere that forces the run ([atmosphere] forcing); with pressure = true it is kept. The mean of each series over
 # the windows both have is removed: the model's η and the gauges' datum are not comparable. Statistics: correlation,
 # standard deviations and rms difference, of the window means and of their daily means.
 #
@@ -88,15 +88,8 @@ end
 residual = reduce(hcat, [kartverket_window_residuals(s.code, ends, window) for s in stations])
 
 pressure_on_ocean = get(config["atmosphere"], "pressure", false)
-jra55 = config["atmosphere"]["jra55"]
-inverse_barometer = if pressure_on_ocean
-    zeros(size(residual))
-elseif jra55 == "multi_year"
-    kartverket_inverse_barometer(stations, ends, window; atmosphere = "JRA55", dir_kw)   # the run's forcing
-else
-    @warn "JRA55 \"$jra55\": its pressure is not that of the observed days, so the inverse barometer is not removed"
-    zeros(size(residual))
-end
+inverse_barometer = pressure_on_ocean ? zeros(size(residual)) :
+                    kartverket_inverse_barometer(stations, ends, window; atmosphere = atmosphere_forcing, dir_kw)   # the run's forcing
 η_observed = residual .- inverse_barometer
 
 # ## Statistics, over the windows both have
@@ -132,10 +125,10 @@ jldsave(file; codes = [s.code for s in stations], names = [s.name for s in stati
         cell_lat = [c.lat for c in cells], cell_depth = [c.depth for c in cells],
         cell_distance_km = [c.distance_km for c in cells],
         window_ends = ends, window_hours = hours_per_mean, η_model, residual, inverse_barometer, η_observed,
-        hourly = collect(hourly), daily = collect(daily), inverse_barometer_removed = !pressure_on_ocean && jra55 == "multi_year",
+        hourly = collect(hourly), daily = collect(daily), inverse_barometer_removed = !pressure_on_ocean,
         experiment)
 
-ib_note = !pressure_on_ocean && jra55 == "multi_year" ? "inverse barometer (JRA55) removed from the observations" :
+ib_note = !pressure_on_ocean ? "inverse barometer ($(uppercase(atmosphere_forcing))) removed from the observations" :
           "inverse barometer not removed"
 table = IOBuffer()
 println(table, "# $experiment against Kartverket's tide gauges\n")

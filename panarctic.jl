@@ -108,17 +108,10 @@ end
 
 # ## Atmosphere and coupled model
 
-# JRA55 for the run's own dates, so the winds match the GLORYS initial and boundary data ("multi_year"),
-# or the 1990–91 repeat year whatever the start date ("repeat_year"). Its time, like the model's, counts
-# from start_date; one extra day at the end covers the last time step.
+# The atmosphere ([atmosphere] forcing, config.jl), for the run's own dates, so the winds match the GLORYS initial and
+# boundary data. Its time, like the model's, counts from start_date; one extra day at the end covers the last time step.
 
-jra55 = if config["atmosphere"]["jra55"] == "multi_year"
-    (; dataset = MultiYearJRA55(), start_date, end_date = end_date + Day(1))
-elseif config["atmosphere"]["jra55"] == "repeat_year"
-    (; dataset = RepeatYearJRA55())
-else
-    error("Unknown JRA55 forcing \"$(config["atmosphere"]["jra55"])\"; use \"multi_year\" or \"repeat_year\"")
-end
+jra55 = (; dataset = MultiYearJRA55(), start_date, end_date = end_date + Day(1))   # atmosphere_forcing == "jra55"
 
 atmosphere    = JRA55PrescribedAtmosphere(arch; jra55..., dir_kw...)
 radiation     = JRA55PrescribedRadiation(arch; jra55..., dir_kw...)
