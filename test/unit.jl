@@ -2,8 +2,8 @@
 #
 #   julia --project=. test/unit.jl test/configs/ci.toml
 #
-# Configuration and paths, the domain, the transport sections and formulas, the regions, the content, profile and sea-ice
-# diagnostics, the validation datasets' own formulas (UDASH's levels, the CDR's projection), and the validation
+# Configuration and paths, the domain, the transport sections and formulas, the regions, the content, profile, sea-ice
+# and Atlantic Water diagnostics, the validation datasets' own formulas (UDASH's levels, the CDR's projection), and the validation
 # settings. The numbers are checked on a small latitude-longitude box with a flat bottom, or on hand-made arrays, where
 # they are known exactly.
 
@@ -15,6 +15,7 @@ include("../diagnostics/regions.jl")
 include("../diagnostics/ocean_content.jl")
 include("../diagnostics/ts_profiles.jl")
 include("../diagnostics/sea_ice.jl")
+include("../diagnostics/atlantic_water.jl")
 include("../validation/glorys.jl")   # level_interfaces
 include("../validation/udash.jl")
 include("../validation/noaa_cdr.jl")
@@ -203,6 +204,50 @@ end
     @test saved_faces_at_centres(u, 2, 4, 1) == (u[1:2, :] .+ u[2:3, :]) ./ 2
     @test saved_faces_at_centres(u[1:2, :], 2, 4, 1) == u[1:2, :]   # no face beyond the last cell
     @test saved_ice_speed(fill(3.0, 2, 2), fill(4.0, 2, 2), 2, 2) == fill(5.0, 2, 2)
+end
+
+@testset "Atlantic Water" begin
+    # One column of 100 m cells: a warm layer between cold water above and below. ρ₀cₚ = 1, so the heat is in K m
+    top, Δ = collect(0.0:100:900), fill(100.0, 10)
+    T = [-1, -0.5, 1, 3, 2, 0.5, -0.5, -1, -1, -1]
+    S = 34 .+ 0.001 .* (top .+ 50)                         # linear in depth
+    aw = column_atlantic_water(top, Δ, T, S, 0.0, 100.0, 1500.0, 1.0)
+    @test aw.has_aw
+    @test aw.core_depth ≈ 350 + 100 / 6                    # the parabola through 1, 3 and 2 °C at 250, 350 and 450 m
+    @test aw.core_temperature ≈ 3 + 1 / 24
+    @test aw.core_salinity ≈ 34 + 0.001 * aw.core_depth
+    @test aw.upper_depth ≈ 250 - 200 / 3                   # 0 °C between −0.5 at 150 m and 1 at 250 m
+    @test aw.lower_depth ≈ 600                             # between 0.5 at 550 m and −0.5 at 650 m
+    @test aw.thickness ≈ aw.lower_depth - aw.upper_depth
+    @test aw.heat ≈ 100 * (1 + 3 + 2 + 0.5)                # the warm cells, all inside the layer
+
+    # Warm from the surface to the sea floor: the bounds are those; a flat maximum is not refined
+    aw = column_atlantic_water(top, Δ, fill(2.0, 10), S, 0.0, 100.0, 1500.0, 1.0)
+    @test (aw.upper_depth, aw.lower_depth, aw.heat) == (0, 1000, 2000)
+    @test aw.core_depth == 150                             # the first warmest cell in the range
+
+    # No AW: the warmest cell in the range, no bounds, no heat
+    aw = column_atlantic_water(top, Δ, fill(-1.0, 10), S, 0.0, 100.0, 1500.0, 1.0)
+    @test !aw.has_aw && aw.heat == 0 && isnan(aw.thickness) && aw.core_temperature == -1
+    # A shelf shallower than the core's range
+    @test isnothing(column_atlantic_water([0.0], [50.0], [2.0], [34.0], 0.0, 100.0, 1500.0, 1.0))
+
+    @test interpolate_to_depth(top, Δ, S, 10.0) == S[1]   # above the first centre, and below the last
+    @test interpolate_to_depth(top, Δ, S, 990.0) == S[end]
+
+    # On the grid (250 m cells): 1 °C down to 500 m, −1 °C below, in every column
+    θ, s = CenterField(grid), CenterField(grid)
+    set!(θ, (λ, φ, z) -> z > -H / 2 ? 1.0 : -1.0); set!(s, S₀)
+    everywhere = (; codes = ["ALL", "NONE"], masks = Dict("ALL" => trues(30, 15), "NONE" => falses(30, 15)))
+    stats, columns = atlantic_water(grid, θ, s, everywhere)
+    area = sum(Azᶜᶜᶜ(i, j, 1, grid) for i in 1:30, j in 1:15)
+    @test all(columns.ocean) && all(columns.has_aw)
+    @test all(columns.lower_depth .≈ H / 2) && all(columns.upper_depth .== 0)
+    @test stats.ocean_area[1] ≈ area && stats.aw_area[1] ≈ area
+    @test stats.heat[1] ≈ ρc * 1 * (H / 2) * area
+    @test stats.thickness[1] ≈ H / 2 && stats.core_temperature[1] ≈ 1 && stats.core_salinity[1] ≈ S₀
+    @test stats.ocean_area[2] == 0 && isnan(stats.thickness[2])
+    @test atlantic_water_file_settings(reference_density = 1000).reference_density == 1000.0
 end
 
 @testset "UDASH levels" begin
