@@ -88,9 +88,10 @@ end
 residual = reduce(hcat, [kartverket_window_residuals(s.code, ends, window) for s in stations])
 
 pressure_on_ocean = get(config["atmosphere"], "pressure", false)
-inverse_barometer = pressure_on_ocean ? zeros(size(residual)) :
-                    kartverket_inverse_barometer(stations, ends, window; atmosphere = atmosphere_forcing, dir_kw)   # the run's forcing
-η_observed = residual .- inverse_barometer
+# The inverse barometer from the run's forcing, saved either way (plotting/tide_gauges.jl draws it), removed from the
+# observations only when the run's ocean feels no pressure
+inverse_barometer = kartverket_inverse_barometer(stations, ends, window; atmosphere = atmosphere_forcing, dir_kw)
+η_observed = pressure_on_ocean ? residual : residual .- inverse_barometer
 
 # ## Statistics, over the windows both have
 
@@ -129,7 +130,7 @@ jldsave(file; codes = [s.code for s in stations], names = [s.name for s in stati
         experiment)
 
 ib_note = !pressure_on_ocean ? "inverse barometer ($(uppercase(atmosphere_forcing))) removed from the observations" :
-          "inverse barometer not removed"
+          "inverse barometer not removed (the run's ocean feels the pressure)"
 table = IOBuffer()
 println(table, "# $experiment against Kartverket's tide gauges\n")
 println(table, "$(first(ends) - window) to $(last(ends)), means of $hours_per_mean h; observation − tidal prediction, ",
