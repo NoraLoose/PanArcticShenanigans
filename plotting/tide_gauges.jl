@@ -2,7 +2,8 @@
 # panel per station, each series without its mean. Black: the observed residual, observation − tidal prediction, which
 # a run whose ocean feels the air pressure should follow; grey: that minus the inverse barometer of the run's forcing,
 # which a run without pressure should follow; in colour each run's η in its nearest wet cell. The statistics in the
-# panel titles are each run's own (analysis/tide_gauges.jl), against the line it should follow. Writes tide_gauges.png
+# panel titles are each run's own (analysis/tide_gauges.jl, over all its windows), against the line it should follow;
+# the lines are drawn over the windows all the runs have. Writes tide_gauges.png
 # (and for several runs tide_gauges.md, the statistics side by side) to `figure_dir` (for several runs, to a folder
 # compare_<experiment>_<experiment>... in the figure folder); with --from and --to (dates), only that period (e.g. a
 # storm), as tide_gauges_<from>_<to>.png.
@@ -25,13 +26,17 @@ end
 
 runs = [read_tide_gauges(c, e) for (c, e) in zip(configs, experiments)]
 d = first(runs)
-all(r -> r["codes"] == d["codes"] && r["window_ends"] == d["window_ends"], runs) ||
-    error("The runs have different stations or windows: run analysis/tide_gauges.jl for each with the same dates")
+all(r -> r["codes"] == d["codes"] && r["window_hours"] == d["window_hours"], runs) ||
+    error("The runs have different stations or free_surface_hours: their tide gauges can't be drawn together")
+# The windows all the runs have, and where each run has them
+ends = sort(reduce(intersect, [r["window_ends"] for r in runs]))
+isempty(ends) && error("The runs have no window in common")
+rows_of(r) = indexin(ends, r["window_ends"])
 pressure(r) = !r["inverse_barometer_removed"]
 run_label(r) = "$(r["experiment"]) (" * (pressure(r) ? "pressure on the ocean" : "no pressure") * ")"
 
 window = Millisecond(round(Int, d["window_hours"] * 3600_000))
-middles = d["window_ends"] .- window ÷ 2
+middles = ends .- window ÷ 2
 from = command_line_option("from")
 to   = command_line_option("to")
 shown = (isnothing(from) ? trues(length(middles)) : middles .≥ DateTime(from)) .&
@@ -67,9 +72,9 @@ for k in 1:S
     ax = Axis(fig[row, column]; ylabel = "cm", title = panel_title, titlesize = 11, titlealign = :left,
               xticks = time_axis.xticks, xlabel = row == n_rows ? time_axis.xlabel : "",
               xticklabelsvisible = row == n_rows || k + n_columns > S)
-    residual = d["residual"][shown, k]
-    without_ib = residual .- d["inverse_barometer"][shown, k]
-    series = demeaned(residual, without_ib, (r["η_model"][shown, k] for r in runs)...)
+    residual = d["residual"][rows_of(d)[shown], k]
+    without_ib = residual .- d["inverse_barometer"][rows_of(d)[shown], k]
+    series = demeaned(residual, without_ib, (r["η_model"][rows_of(r)[shown], k] for r in runs)...)
     lines!(ax, x, 100 .* series[1]; color = :black, linewidth = 1.2, label = "observed − tide")
     lines!(ax, x, 100 .* series[2]; color = :gray60, linewidth = 1.2,
            label = "observed − tide − inverse barometer ($(uppercase(atmosphere_forcing)))")

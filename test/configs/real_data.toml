@@ -18,7 +18,7 @@ end_date   = 2005-09-06
 dt_minutes = 20
 
 [atmosphere]
-jra55             = "multi_year"
+forcing           = "jra55"
 pressure          = false
 inverse_barometer = false
 

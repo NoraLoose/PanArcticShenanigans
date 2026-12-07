@@ -29,6 +29,7 @@ using Oceananigans.Grids: λnode, φnode
 using Dates, JLD2, Printf, Statistics
 
 include("../validation/kartverket.jl")
+include("../diagnostics/tide_gauges.jl")   # nearest_wet_cells, tide_gauge_statistics, daily_means
 
 isfile(free_surface_output_file) ||
     error("No hourly free surface $free_surface_output_file: run panarctic.jl with [output] free_surface_hours = 1")
@@ -46,16 +47,9 @@ bottom = [Float64(bottom_height[i, j, 1]) for i in 1:Nx, j in 1:Ny]
 λ = [λnode(i, j, 1, grid, Center(), Center(), Center()) for i in 1:Nx, j in 1:Ny]
 φ = [φnode(i, j, 1, grid, Center(), Center(), Center()) for i in 1:Nx, j in 1:Ny]
 
-great_circle_km(λ₁, φ₁, λ₂, φ₂) =
-    2 * 6371 * asin(sqrt(sind((φ₂ - φ₁) / 2)^2 + cosd(φ₁) * cosd(φ₂) * sind((λ₂ - λ₁) / 2)^2))
-
-# The nearest wet cell of each station, its distance and depth. Inside a fjord the model can't resolve, the nearest wet
-# cell is out on the coast, kilometres away: see the distance in the table.
-cells = map(stations) do s
-    distance = [bottom[i, j] < 0 ? great_circle_km(s.lon, s.lat, λ[i, j], φ[i, j]) : Inf for i in 1:Nx, j in 1:Ny]
-    k = argmin(distance)
-    (; i = k[1], j = k[2], lon = λ[k], lat = φ[k], depth = -bottom[k], distance_km = distance[k])
-end
+# The nearest wet cell of each station, its distance and depth (see the distance in the table: inside a fjord the
+# model can't resolve, the nearest wet cell is out on the coast)
+cells = nearest_wet_cells(stations, λ, φ, bottom)
 far = [s.code for (s, c) in zip(stations, cells) if c.distance_km > 20]
 isempty(far) || @warn "Stations more than 20 km from the nearest wet cell: $(join(far, ", "))"
 
@@ -95,27 +89,8 @@ inverse_barometer = kartverket_inverse_barometer(stations, ends, window; atmosph
 
 # ## Statistics, over the windows both have
 
-function statistics(model, observed)
-    both = isfinite.(model) .& isfinite.(observed)
-    count(both) < 3 && return (; n = count(both), r = NaN, σ_model = NaN, σ_observed = NaN, rms = NaN)
-    m, o = model[both] .- mean(model[both]), observed[both] .- mean(observed[both])
-    return (; n = count(both), r = cor(m, o), σ_model = std(m), σ_observed = std(o), rms = sqrt(mean((m .- o) .^ 2)))
-end
-
-# Daily means (by the window's start day) of the windows that have both, for days with at least 3/4 of their windows
-function daily_means(model, observed)
-    days = Date.(ends .- window)
-    unique_days = unique(days)
-    per_day = round(Int, Day(1) / window)
-    means = map(unique_days) do d
-        k = (days .== d) .& isfinite.(model) .& isfinite.(observed)
-        count(k) ≥ 0.75 * per_day ? (mean(model[k]), mean(observed[k])) : (NaN, NaN)
-    end
-    return unique_days, first.(means), last.(means)
-end
-
-hourly = [statistics(η_model[:, k], η_observed[:, k]) for k in eachindex(stations)]
-daily  = [statistics(daily_means(η_model[:, k], η_observed[:, k])[2:3]...) for k in eachindex(stations)]
+hourly = [tide_gauge_statistics(η_model[:, k], η_observed[:, k]) for k in eachindex(stations)]
+daily  = [tide_gauge_statistics(daily_means(η_model[:, k], η_observed[:, k], ends, window)[2:3]...) for k in eachindex(stations)]
 
 # ## Saved: the series and the statistics
 

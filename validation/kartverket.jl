@@ -26,6 +26,7 @@ const kartverket_step          = Minute(10)
 const kartverket_min_fraction  = 2 / 3    # a window's mean needs at least this fraction of its 10-minute values
 
 # Ask the API, trying again a few times when it does not answer (a timeout, a dropped connection, a server error)
+# COV_EXCL_START: downloads, faked by the tests (test/synthetic_data.jl)
 function kartverket_request(query; retries = 5, wait = 20)
     url = kartverket_api * "?" * join(["$k=$v" for (k, v) in query], "&")
     for attempt in 1:retries + 1
@@ -38,11 +39,12 @@ function kartverket_request(query; retries = 5, wait = 20)
         sleep(wait)
     end
 end
+# COV_EXCL_STOP
 
 # The permanent stations: code => (; code, name, lon, lat), from stations.xml in raw_dir (downloaded if missing)
 function kartverket_station_list()
     file = joinpath(raw_dir("Kartverket"), "stations.xml")
-    isfile(file) || write(file, kartverket_request(["tide_request" => "stationlist", "type" => "perm", "lang" => "en"]))
+    isfile(file) || write(file, kartverket_request(["tide_request" => "stationlist", "type" => "perm", "lang" => "en"]))   # COV_EXCL_LINE: downloads, faked by the tests
     stations = Dict{String, NamedTuple}()
     for m in eachmatch(r"<location name=\"([^\"]*)\" code=\"([A-Z]+)\" latitude=\"([-0-9.]+)\" longitude=\"([-0-9.]+)\"",
                        read(file, String))
@@ -65,6 +67,7 @@ function kartverket_year_file(code, year)
     file = joinpath(raw_dir("Kartverket"), "$(code)_$year.csv")
     complete(file) = isfile(file) && Date(unix2datetime(mtime(file))) > Date(year + 1, 1, 1)
     complete(file) && return file
+    # COV_EXCL_START: downloads, faked by the tests (test/synthetic_data.jl)
     @info "Kartverket: downloading $code $year"
     xml = kartverket_request(["tide_request" => "stationdata", "stationcode" => code,
                               "fromtime" => "$year-01-01T00:00", "totime" => "$year-12-31T23:50",
@@ -87,6 +90,7 @@ function kartverket_year_file(code, year)
     mv(file * ".part", file; force = true)
     isempty(observed) && @warn "Kartverket: no observations at $code in $year"
     return file
+    # COV_EXCL_STOP
 end
 
 # A station's 10-minute observation and prediction (m) from `from` up to `to`: times, observation (NaN where missing),

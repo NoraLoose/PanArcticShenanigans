@@ -17,6 +17,9 @@
 #   at fixed places, some with missing salinity or flagged values, as the real files have.
 # - NOAA_CDR: the daily files of September 2005 (the tests' runs) on [sea_ice] every_days, on the product's 25 km polar
 #   stereographic grid, with its coast and pole-hole flags, in <validation_dir>/NOAA_CDR/raw.
+# - Kartverket: the station list (stations.xml) with the tide gauges' real positions, and for each station 10-minute
+#   observation and tidal prediction from 25 August to 15 September 2005 (the tests' runs) in <code>_2005.csv: a
+#   semidiurnal tide, and a residual varying over a few days; at one station, a few hours without observations.
 #
 # Everything is written where the real data would go (data_dir, validation_dir of the paths file), so the scripts run
 # unchanged.
@@ -32,7 +35,7 @@ using Dates, JLD2
 import Downloads
 
 const setting = lowercase(get(ENV, "PANARCTIC_SYNTHETIC_DATA", "true"))
-const all_datasets = ["glorys", "jra55", "woa23", "tsar", "udash", "noaa_cdr"]
+const all_datasets = ["glorys", "jra55", "woa23", "tsar", "udash", "noaa_cdr", "kartverket"]
 const datasets = setting == "true" ? all_datasets : strip.(split(setting, ","))
 issubset(datasets, all_datasets) ||
     error("PANARCTIC_SYNTHETIC_DATA = \"$setting\": \"true\" or some of $(join(all_datasets, ", ")) (comma-separated)")
@@ -376,6 +379,57 @@ end
 #####
 ##### Into the validation folder
 #####
+##### Kartverket: tide gauges every 10 minutes
+#####
+
+# The tide gauges of validation.toml, at their real positions (Kartverket's stations.xml)
+const kartverket_stations = [("VAW", "Vardø", 70.374978, 31.104015), ("HVG", "Honningsvåg", 70.980318, 25.972697),
+                             ("ANX", "Andenes", 69.326067, 16.134848), ("KAB", "Kabelvåg", 68.212639, 14.482149),
+                             ("BOO", "Bodø", 67.292330, 14.399770), ("KSU", "Kristiansund", 63.113920, 7.736140),
+                             ("AES", "Ålesund", 62.469414, 6.151946), ("MAY", "Måløy", 61.933776, 5.113310),
+                             ("TRG", "Tregde", 58.006377, 7.554759), ("HRO", "Helgeroa", 58.995212, 9.856379),
+                             ("VIK", "Viker", 59.036046, 10.949769), ("NYA", "Ny-Ålesund", 78.928545, 11.938015)]
+
+function write_kartverket_stations(path)
+    mkpath(dirname(path))
+    open(path * ".part", "w") do io
+        println(io, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<tide>\n<stationinfo>")
+        for (code, name, φ, λ) in kartverket_stations
+            println(io, "<location name=\"$name\" code=\"$code\" latitude=\"$φ\" longitude=\"$λ\" type=\"PERM\">")
+        end
+        println(io, "</stationinfo>\n</tide>")
+    end
+    mv(path * ".part", path; force = true)
+end
+
+# A station's year file as validation/kartverket.jl writes it (cm, UTC): a semidiurnal tide (the prediction) and a
+# residual of tens of cm over a few days; at Vardø no observations for six hours on 6 September
+function write_kartverket_year(path, λ, from, to)
+    mkpath(dirname(path))
+    open(path * ".part", "w") do io
+        println(io, "# Synthetic Kartverket tide gauge (test/synthetic_data.jl): UTC, cm relative to mean sea level")
+        println(io, "time,observation,prediction")
+        for t in from:Minute(10):to
+            hours = Dates.value(t - DateTime(2005, 1, 1)) / 3_600_000
+            prediction = 60 * cospi(2 * hours / 12.42 + λ / 180)
+            residual   = 20 * sinpi(2 * hours / 72 + λ / 90) + 5 * cospi(2 * hours / 20)
+            gap = round(λ) == 31 && DateTime(2005, 9, 6, 6) ≤ t < DateTime(2005, 9, 6, 12)
+            println(io, t, ",", gap ? "NaN" : round(prediction + residual; digits = 1), ",", round(prediction; digits = 1))
+        end
+    end
+    mv(path * ".part", path; force = true)
+end
+
+function write_kartverket(raw)
+    stations = joinpath(raw, "stations.xml")
+    isfile(stations) || write_kartverket_stations(stations)
+    for (code, _, _, λ) in kartverket_stations
+        file = joinpath(raw, "$(code)_2005.csv")
+        isfile(file) || write_kartverket_year(file, λ, DateTime(2005, 8, 25), DateTime(2005, 9, 15))
+    end
+end
+
+#####
 
 # The faked validation datasets of `validation` (validation.toml) into `raw(dataset)`, where validation/<dataset>.jl
 # looks for its downloads; what is already there is kept
@@ -395,6 +449,8 @@ function write_validation_data(raw, validation)
             isfile(file) || write_udash(file, year)
         end
     end
+
+    wanted("Kartverket") && write_kartverket(raw("Kartverket"))
 
     if wanted("NOAA_CDR")
         every = Int(validation["sea_ice"]["every_days"])
