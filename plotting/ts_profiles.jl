@@ -138,7 +138,7 @@ for set in region_set_names(validation)
         end
         Legend(fig[cld(R, columns(R)) + 1, :], last.(legend), first.(legend); orientation = :horizontal, nbanks = 2,
                framevisible = false, labelsize = 11)
-        Label(fig[0, :], "$title, $set regions: mean $label, $period"; fontsize = 18)
+        heading!(fig, "Mean $label", "$title · $set regions · $period")
         file = joinpath(figures, "$(name)_profiles_$(lowercase(set)).png")
         save(file, fig)
         @info "Wrote $file"
