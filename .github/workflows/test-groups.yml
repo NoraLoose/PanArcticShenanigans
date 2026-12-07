@@ -43,11 +43,11 @@ jobs:
       - uses: julia-actions/cache@v2   # packages and their precompiled images
       - name: Install packages
         run: julia --project=. -e 'using Pkg; Pkg.instantiate(); Pkg.precompile()'
-      - name: Synthetic data cache   # written by test/synthetic_data.jl; kept until that or the fixture changes
+      - name: Synthetic data cache   # written by test/synthetic_data.jl; kept until that, the fixture or the packages change
         uses: actions/cache@v4
         with:
           path: test/work/data
-          key: synthetic-data-${{ matrix.group }}-${{ hashFiles('test/synthetic_data.jl', 'test/data/*') }}
+          key: synthetic-data-${{ matrix.group }}-${{ hashFiles('test/synthetic_data.jl', 'test/data/*', 'Manifest.toml') }}
       - name: The model output of the jobs before
         if: inputs.use_output
         continue-on-error: true   # without it, the tests run the model themselves

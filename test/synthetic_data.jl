@@ -88,10 +88,14 @@ const glorys_depths = [0.494025, 2.645669, 5.078224, 7.92956, 11.405, 15.81007, 
                        77.85385, 109.7293, 155.8507, 222.4752, 318.1274, 453.9377, 643.5668, 902.3393, 1245.291,
                        1684.284, 2225.078, 2865.703, 3597.032, 4405.224, 5274.784]   # every other level of GLORYS's 50
 
+# The size, and the cells' edges: NumericalEarth gives GLORYS's own 1/12° edges (centred on its points), which would
+# not match the 1/2° files; these are the edges of the cells centred on glorys_longitudes and glorys_latitudes
 if "glorys" in datasets
     @eval GLORYS begin
         Base.size(::GLORYSDataset, variable) = $glorys_size
         Base.size(::GLORYSMetadatum) = ($(glorys_size)..., 1)
+        DataWrangling.longitude_interfaces(::GLORYSMetadata) = (-180, 180)
+        DataWrangling.latitude_interfaces(::GLORYSMetadata) = (-80, 90)
     end
 end
 
