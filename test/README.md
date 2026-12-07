@@ -56,7 +56,7 @@ the model; simulated time costs little. So:
   process is worth it when it tests something of its own (a script as users run it). A new analysis of the model output
   fits in an analysis group, which doesn't compile the model.
 - Tiny inputs keep it quick: the 100 km, 10-level grid, a day or two, 1/2° GLORYS.
-- Jobs are aimed at under 30 minutes (the limit is 40). When a group gets close, it can be split into a new group: a
+- Jobs are aimed at under 30 minutes (the limit is 60). When a group gets close, it can be split into a new group: a
   job more in the same stage adds no wall-clock time. A new group goes in `all_groups` (`runtests.jl`), a stage of
   `CI.yml`, and `after_n_builds` in [`codecov.yml`](../codecov.yml).
 - Running scripts in one process doesn't save compiling `panarctic.jl`: it defines its functions and types anew in

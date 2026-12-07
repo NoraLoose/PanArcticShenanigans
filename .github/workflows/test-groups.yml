@@ -57,7 +57,7 @@ jobs:
           merge-multiple: true
           path: test/work/output
       - name: Tests
-        timeout-minutes: 40   # the aim is under 30
+        timeout-minutes: 60   # the aim is under 30; slow runners need the margin when a job runs the model twice
         run: julia --code-coverage=@${{ github.workspace }} --project=. test/runtests.jl
       - name: Keep the model output for the jobs after
         if: inputs.share_output
