@@ -21,15 +21,29 @@
 # by an implicit relaxation through the half cell above its centre, ∂t e = 2κᵉ (e₀ − e) / Δz², with κᵉ on the face
 # below. Everything else (time stepping, the implicit solve, shear production) is CATKE's.
 #
-# Usage: closure = NEMOTKEVerticalDiffusivity(), or CATKEVerticalDiffusivity(; mixing_length = NEMOMixingLength(),
-# turbulent_kinetic_energy_equation = NEMOTKEEquation(), minimum_tke = 1e-6). Vertically implicit time discretization
+# Usage: CATKEVerticalDiffusivity(; mixing_length = GradientLimitedMixingLength(),
+# turbulent_kinetic_energy_equation = FixedSurfaceTKEEquation(), minimum_tke = 1e-6). The names and fields are those
+# of Oceananigans.jl#6619, which proposes this closure for Oceananigans: once it is released, this file goes. Vertically implicit time discretization
 # only; a single closure (not an array of closures).
 
 using Oceananigans.Utils: KernelParameters, worksize
 using Oceananigans.Grids: topology, Flat
 
 """
-    NEMOMixingLength{FT}
+    CriticalRichardsonStabilityFunction{FT}
+
+Inverse Prandtl number of NEMO's TKE scheme (`nn_pdl = 1`), Pr⁻¹ = max(1 / Prᵐᵃˣ, Riᶜ / max(Riᶜ, Ri)):
+
+- `Riᶜ`: critical Richardson number, 2 / (2 + rn_ediss / rn_ediff) = 2/9
+- `Prᵐᵃˣ`: largest Prandtl number (10)
+"""
+Base.@kwdef struct CriticalRichardsonStabilityFunction{FT}
+    Riᶜ   :: FT = 2 / 9
+    Prᵐᵃˣ :: FT = 10.0
+end
+
+"""
+    GradientLimitedMixingLength{FT, S}
 
 Mixing length and eddy diffusivities of NEMO's TKE scheme (zdftke.F90, `nn_mxl = 2`, `nn_pdl = 1`, `ln_mxl0 = true`),
 with NEMO's reference values as defaults:
@@ -40,27 +54,25 @@ with NEMO's reference values as defaults:
   (NEMO 3.1-3.2: `rn_lmin` = 0.1 m)
 - `ℓ₀ᵐⁱⁿ`: smallest mixing length at the surface (0.01 m; NEMO 3.1-3.2: `rn_lmin0` = 0.4 m, and with
   `ln_mxl0 = false` the surface length is this value: `Cᴿ = 0`)
-- `Riᶜ`: critical Richardson number of the Prandtl number, 2 / (2 + rn_ediss / rn_ediff) = 2/9
-- `Prᵐᵃˣ`: largest Prandtl number (10)
 - `νᵇ`, `κᵇ`: background viscosity and diffusivity (`rn_avm0` = 1.2 × 10⁻⁴, `rn_avt0` = 1.2 × 10⁻⁵ m² s⁻¹)
 - `κᵉᵛᵈ`: tracer diffusivity where the water column is unstable (`rn_evd` = 100 m² s⁻¹; 0 switches it off)
 - `νᵉᵛᵈ`: viscosity where the water column is unstable (0: off, as `nn_evdm = 0`)
+- `stability_function`: the inverse Prandtl number as a function of the Richardson number
 """
-Base.@kwdef struct NEMOMixingLength{FT}
+Base.@kwdef struct GradientLimitedMixingLength{FT, S}
     Cᵏ    :: FT = 0.1
     Cᴿ    :: FT = 0.4 * 2e5 / 9.80665
     ℓᵐⁱⁿ  :: FT = 0.01
     ℓ₀ᵐⁱⁿ :: FT = 0.01
-    Riᶜ   :: FT = 2 / 9
-    Prᵐᵃˣ :: FT = 10.0
     νᵇ    :: FT = 1.2e-4
     κᵇ    :: FT = 1.2e-5
     κᵉᵛᵈ  :: FT = 100.0
     νᵉᵛᵈ  :: FT = 0.0
+    stability_function :: S = CriticalRichardsonStabilityFunction()
 end
 
 """
-    NEMOTKEEquation{FT}
+    FixedSurfaceTKEEquation{FT}
 
 Turbulent kinetic energy equation of NEMO's TKE scheme, with NEMO's reference values as defaults:
 
@@ -68,53 +80,32 @@ Turbulent kinetic energy equation of NEMO's TKE scheme, with NEMO's reference va
 - `Cᵉᵇ`: surface TKE e₀ = Cᵉᵇ u★² (`rn_ebb` = 67.83, wave breaking; Gaspar et al.'s value without waves is 3.75)
 - `e₀ᵐⁱⁿ`: smallest surface TKE (`rn_emin0` = 10⁻⁴ m² s⁻²)
 """
-Base.@kwdef struct NEMOTKEEquation{FT}
+Base.@kwdef struct FixedSurfaceTKEEquation{FT}
     Cᴰ    :: FT = 0.7
     Cᵉᵇ   :: FT = 67.83
     e₀ᵐⁱⁿ :: FT = 1e-4
 end
 
-const NEMOTKEVD = CATKEVerticalDiffusivity{<:Any, <:NEMOMixingLength, <:Any, <:Any, <:NEMOTKEEquation}
+const GradientLimitedVD = CATKEVerticalDiffusivity{<:Any, <:GradientLimitedMixingLength, <:Any, <:Any, <:FixedSurfaceTKEEquation}
 
-for S in (:NEMOMixingLength, :NEMOTKEEquation)
+for S in (:CriticalRichardsonStabilityFunction, :FixedSurfaceTKEEquation)
     @eval @inline convert_eltype(::Type{FT}, s::$S) where FT =
         $S{FT}(; Dict(p => getproperty(s, p) for p in propertynames(s))...)
 
     @eval @inline convert_eltype(::Type{FT}, s::$S{FT}) where FT = s
 end
 
-"""
-    NEMOTKEVerticalDiffusivity([time_discretization = VerticallyImplicitTimeDiscretization(),
-                                FT = Oceananigans.defaults.FloatType;]
-                               mixing_length = NEMOMixingLength(),
-                               turbulent_kinetic_energy_equation = NEMOTKEEquation(),
-                               minimum_tke = 1e-6,
-                               kw...)
+@inline convert_eltype(::Type{FT}, ℓ::GradientLimitedMixingLength) where FT =
+    GradientLimitedMixingLength(; Dict(p => convert_eltype(FT, getproperty(ℓ, p)) for p in propertynames(ℓ))...)
 
-Return a `CATKEVerticalDiffusivity` that mixes with the base scheme of NEMO's TKE closure (zdftke.F90): mixing
-length √(2e)/N limited by the distance to the boundaries, eddy viscosity 0.1 ℓ √e, a Richardson-number-dependent
-Prandtl number, the surface value 67.83 u★², and enhanced vertical diffusion of tracers where N² < 0.
-`minimum_tke` is NEMO's `rn_emin`. Other keyword arguments go to `CATKEVerticalDiffusivity`.
-"""
-function NEMOTKEVerticalDiffusivity(time_discretization = VerticallyImplicitTimeDiscretization(),
-                                    FT = Oceananigans.defaults.FloatType;
-                                    mixing_length = NEMOMixingLength(),
-                                    turbulent_kinetic_energy_equation = NEMOTKEEquation(),
-                                    minimum_tke = 1e-6,
-                                    kw...)
+@inline convert_eltype(::Type{FT}, x::Number) where FT = convert(FT, x)
 
-    return CATKEVerticalDiffusivity(time_discretization, FT; mixing_length, turbulent_kinetic_energy_equation,
-                                    minimum_tke, kw...)
-end
-
-NEMOTKEVerticalDiffusivity(FT::DataType; kw...) =
-    NEMOTKEVerticalDiffusivity(VerticallyImplicitTimeDiscretization(), FT; kw...)
 
 #####
 ##### Closure fields: CATKE's, plus the mixing length on faces and the surface TKE
 #####
 
-struct NEMOTKEClosureFields{K, L, M, E, U, KC, LC}
+struct GradientLimitedClosureFields{K, L, M, E, U, KC, LC}
     κu :: K
     κc :: K
     κe :: K
@@ -126,8 +117,8 @@ struct NEMOTKEClosureFields{K, L, M, E, U, KC, LC}
     _tupled_implicit_linear_coefficients :: LC
 end
 
-Adapt.adapt_structure(to, fields::NEMOTKEClosureFields) =
-    NEMOTKEClosureFields(adapt(to, fields.κu),
+Adapt.adapt_structure(to, fields::GradientLimitedClosureFields) =
+    GradientLimitedClosureFields(adapt(to, fields.κu),
                          adapt(to, fields.κc),
                          adapt(to, fields.κe),
                          adapt(to, fields.Le),
@@ -137,13 +128,13 @@ Adapt.adapt_structure(to, fields::NEMOTKEClosureFields) =
                          adapt(to, fields._tupled_tracer_diffusivities),
                          adapt(to, fields._tupled_implicit_linear_coefficients))
 
-function BoundaryConditions.fill_halo_regions!(fields::NEMOTKEClosureFields, args...; kw...)
+function BoundaryConditions.fill_halo_regions!(fields::GradientLimitedClosureFields, args...; kw...)
     κ = (fields.κu, fields.κc, fields.κe)
     return fill_halo_regions!(κ, args...; kw...)
 end
 
 Base.@constprop :aggressive function TurbulenceClosures.build_closure_fields(grid, clock, tracer_names, bcs,
-                                                                              closure::NEMOTKEVD)
+                                                                              closure::GradientLimitedVD)
 
     default_diffusivity_bcs = (κu = FieldBoundaryConditions(grid, (Center(), Center(), Face())),
                                κc = FieldBoundaryConditions(grid, (Center(), Center(), Face())),
@@ -172,12 +163,12 @@ Base.@constprop :aggressive function TurbulenceClosures.build_closure_fields(gri
         name === :e ? Le : ZeroField()
     end
 
-    return NEMOTKEClosureFields(κu, κc, κe, Le, ℓ, e₀, previous_velocities,
+    return GradientLimitedClosureFields(κu, κc, κe, Le, ℓ, e₀, previous_velocities,
                                 _tupled_tracer_diffusivities,
                                 _tupled_implicit_linear_coefficients)
 end
 
-function TimeSteppers.reset!(closure_fields, ::NEMOTKEVD)
+function TimeSteppers.reset!(closure_fields, ::GradientLimitedVD)
     fields = (closure_fields.κu, closure_fields.κc, closure_fields.κe, closure_fields.ℓ, closure_fields.e₀,
               closure_fields.previous_velocities...)
 
@@ -188,13 +179,13 @@ function TimeSteppers.reset!(closure_fields, ::NEMOTKEVD)
     return nothing
 end
 
-Oceananigans.prognostic_state(cf::NEMOTKEClosureFields) =
+Oceananigans.prognostic_state(cf::GradientLimitedClosureFields) =
     (previous_velocities = prognostic_state(cf.previous_velocities),
      κu = prognostic_state(cf.κu),
      κc = prognostic_state(cf.κc),
      κe = prognostic_state(cf.κe))
 
-function Oceananigans.restore_prognostic_state!(restored::NEMOTKEClosureFields, from)
+function Oceananigans.restore_prognostic_state!(restored::GradientLimitedClosureFields, from)
     restore_prognostic_state!(restored.previous_velocities, from.previous_velocities)
     restore_prognostic_state!(restored.κu, from.κu)
     restore_prognostic_state!(restored.κc, from.κc)
@@ -202,7 +193,7 @@ function Oceananigans.restore_prognostic_state!(restored::NEMOTKEClosureFields, 
     return restored
 end
 
-Oceananigans.restore_prognostic_state!(::NEMOTKEClosureFields, ::Nothing) = nothing
+Oceananigans.restore_prognostic_state!(::GradientLimitedClosureFields, ::Nothing) = nothing
 
 #####
 ##### Mixing length (nn_mxl = 2) and surface TKE, one column at a time
@@ -224,7 +215,7 @@ function nemo_column_kernel_parameters(::AbstractArray, grid)
     return KernelParameters(ii, jj)
 end
 
-function TurbulenceClosures.compute_closure_fields!(closure_fields, closure::NEMOTKEVD, model; parameters = :xyz)
+function TurbulenceClosures.compute_closure_fields!(closure_fields, closure::GradientLimitedVD, model; parameters = :xyz)
     arch = model.architecture
     grid = model.grid
     velocities = model.velocities
@@ -299,7 +290,7 @@ end
 @inline nemo_unstable(i, j, k, grid, buoyancy, tracers) =
     ∂z_b(i, j, k, grid, buoyancy, tracers) < - convert(eltype(grid), 1e-12)
 
-@inline function κuᶜᶜᶠ(i, j, k, grid, closure::NEMOTKEVD, velocities, tracers, buoyancy, closure_fields)
+@inline function κuᶜᶜᶠ(i, j, k, grid, closure::GradientLimitedVD, velocities, tracers, buoyancy, closure_fields)
     mixing_length = closure.mixing_length
     K = nemo_eddy_diffusivityᶜᶜᶠ(i, j, k, grid, closure, tracers, closure_fields)
     κu = max(K, mixing_length.νᵇ)
@@ -310,13 +301,14 @@ end
     return FT(κu★)
 end
 
-@inline function κcᶜᶜᶠ(i, j, k, grid, closure::NEMOTKEVD, velocities, tracers, buoyancy, closure_fields)
+@inline function κcᶜᶜᶠ(i, j, k, grid, closure::GradientLimitedVD, velocities, tracers, buoyancy, closure_fields)
     mixing_length = closure.mixing_length
     K = nemo_eddy_diffusivityᶜᶜᶠ(i, j, k, grid, closure, tracers, closure_fields)
     κᵇ = mixing_length.κᵇ
-    Riᶜ = mixing_length.Riᶜ
+    stability_function = mixing_length.stability_function
+    Riᶜ = stability_function.Riᶜ
     Ri = Riᶜᶜᶠ(i, j, k, grid, velocities, tracers, buoyancy)
-    Pr⁻¹ = max(1 / mixing_length.Prᵐᵃˣ, Riᶜ / max(Riᶜ, Ri))
+    Pr⁻¹ = max(1 / stability_function.Prᵐᵃˣ, Riᶜ / max(Riᶜ, Ri))
     κc = max(Pr⁻¹ * max(K, κᵇ), κᵇ)
     unstable = nemo_unstable(i, j, k, grid, buoyancy, tracers)
     κc = ifelse(unstable, mixing_length.κᵉᵛᵈ, κc)
@@ -325,7 +317,7 @@ end
     return FT(κc★)
 end
 
-@inline function κeᶜᶜᶠ(i, j, k, grid, closure::NEMOTKEVD, velocities, tracers, buoyancy, closure_fields)
+@inline function κeᶜᶜᶠ(i, j, k, grid, closure::GradientLimitedVD, velocities, tracers, buoyancy, closure_fields)
     K = nemo_eddy_diffusivityᶜᶜᶠ(i, j, k, grid, closure, tracers, closure_fields)
     κe = max(K, closure.mixing_length.νᵇ)
     κe★ = min(κe, closure.maximum_tke_diffusivity)
@@ -337,7 +329,7 @@ end
 ##### TKE equation
 #####
 
-@inline function dissipation_rate(i, j, k, grid, closure::NEMOTKEVD, velocities, tracers, buoyancy, closure_fields)
+@inline function dissipation_rate(i, j, k, grid, closure::GradientLimitedVD, velocities, tracers, buoyancy, closure_fields)
     Cᴰ = closure.turbulent_kinetic_energy_equation.Cᴰ
     ℓ = ℑzᵃᵃᶜ(i, j, k, grid, closure_fields.ℓ)
     eᵢ = @inbounds tracers.e[i, j, k]
@@ -347,7 +339,7 @@ end
 end
 
 # The surface value e₀ enters as a relaxation of the top cell, implicit in e: ∂t e = τ⁻¹ (e₀ − e), τ⁻¹ = 2κᵉ / Δz²
-@inline function fast_tke_tendency(i, j, k, grid, Le, closure::NEMOTKEVD,
+@inline function fast_tke_tendency(i, j, k, grid, Le, closure::GradientLimitedVD,
                                    next_velocities, previous_velocities,
                                    tracers, buoyancy, closure_fields)
 
@@ -379,7 +371,7 @@ end
     return P + wb⁺ + τ⁻¹ * e₀
 end
 
-@inline _top_tke_flux(i, j, grid, clock, fields, tke::NEMOTKEEquation, closure, buoyancy,
+@inline _top_tke_flux(i, j, grid, clock, fields, tke::FixedSurfaceTKEEquation, closure, buoyancy,
                       top_tracer_bcs, top_velocity_bcs) = zero(grid)
 
 @kernel function _clip_nemo_tke!(e, grid, eᵐⁱⁿ)
@@ -388,7 +380,7 @@ end
     @inbounds e[i, j, k] = ifelse(active, max(e[i, j, k], eᵐⁱⁿ), e[i, j, k])
 end
 
-function TurbulenceClosures.step_closure_prognostics!(closure_fields, closure::NEMOTKEVD, model, Δt)
+function TurbulenceClosures.step_closure_prognostics!(closure_fields, closure::GradientLimitedVD, model, Δt)
     time_step_catke_equation!(model, model.timestepper, Δt)
 
     # TKE floor (rn_emin)
@@ -406,28 +398,29 @@ end
 ##### Show
 #####
 
-function Base.summary(closure::NEMOTKEVD)
+function Base.summary(closure::GradientLimitedVD)
     TD = nameof(typeof(TimeSteppers.time_discretization(closure)))
     return string("CATKEVerticalDiffusivity{$TD} with NEMO's TKE scheme")
 end
 
-function Base.show(io::IO, closure::NEMOTKEVD)
+function Base.show(io::IO, closure::GradientLimitedVD)
     ℓ = closure.mixing_length
     tke = closure.turbulent_kinetic_energy_equation
     print(io, summary(closure), '\n',
               "├── minimum_tke: ", prettysummary(closure.minimum_tke), '\n',
-              "├── mixing_length: NEMOMixingLength", '\n',
+              "├── mixing_length: GradientLimitedMixingLength", '\n',
               "│   ├── Cᵏ:    ", prettysummary(ℓ.Cᵏ), '\n',
               "│   ├── Cᴿ:    ", prettysummary(ℓ.Cᴿ), '\n',
               "│   ├── ℓᵐⁱⁿ:  ", prettysummary(ℓ.ℓᵐⁱⁿ), '\n',
               "│   ├── ℓ₀ᵐⁱⁿ: ", prettysummary(ℓ.ℓ₀ᵐⁱⁿ), '\n',
-              "│   ├── Riᶜ:   ", prettysummary(ℓ.Riᶜ), '\n',
-              "│   ├── Prᵐᵃˣ: ", prettysummary(ℓ.Prᵐᵃˣ), '\n',
               "│   ├── νᵇ:    ", prettysummary(ℓ.νᵇ), '\n',
               "│   ├── κᵇ:    ", prettysummary(ℓ.κᵇ), '\n',
               "│   ├── κᵉᵛᵈ:  ", prettysummary(ℓ.κᵉᵛᵈ), '\n',
-              "│   └── νᵉᵛᵈ:  ", prettysummary(ℓ.νᵉᵛᵈ), '\n',
-              "└── turbulent_kinetic_energy_equation: NEMOTKEEquation", '\n',
+              "│   ├── νᵉᵛᵈ:  ", prettysummary(ℓ.νᵉᵛᵈ), '\n',
+              "│   └── stability_function: CriticalRichardsonStabilityFunction", '\n',
+              "│       ├── Riᶜ:   ", prettysummary(ℓ.stability_function.Riᶜ), '\n',
+              "│       └── Prᵐᵃˣ: ", prettysummary(ℓ.stability_function.Prᵐᵃˣ), '\n',
+              "└── turbulent_kinetic_energy_equation: FixedSurfaceTKEEquation", '\n',
               "    ├── Cᴰ:    ", prettysummary(tke.Cᴰ), '\n',
               "    ├── Cᵉᵇ:   ", prettysummary(tke.Cᵉᵇ), '\n',
               "    └── e₀ᵐⁱⁿ: ", prettysummary(tke.e₀ᵐⁱⁿ))
