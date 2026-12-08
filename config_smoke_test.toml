@@ -25,10 +25,9 @@ dt_minutes = 10           # time step
 
 [atmosphere]
 forcing = "jra55"      # the atmosphere, for the run's own dates: "jra55" ("era5" still to add)
-pressure = false           # true: JRA55's sea-level pressure acts on the ocean (nested_pressure_fix.jl). Off for now: with it,
-                           # Fram Strait drifts far from GLORYS (1–5 Jan 1993, 15 km: day 4 −12.4 Sv, GLORYS −2.1, −5.6
-                           # without pressure; the same at 100 km), which looks like an error in the pressure path, not
-                           # physics. Main has had no pressure on the ocean since #43.
+pressure = false           # true: JRA55's sea-level pressure acts on the ocean; false: it does not (nested_pressure_off.jl
+                           # switches off what NumericalEarth applies by itself). Off by default: with it, Fram Strait
+                           # drifts away from GLORYS over the first days, with or without the inverse barometer (#64)
 inverse_barometer = false  # with pressure = true: GLORYS's η carries no response to the pressure (issue #37), so add the
                            # inverse-barometer sea level −(pᵃ − ⟨pᵃ⟩)/(ρ₀g) to GLORYS's η at the open sides (Flather) and
                            # to the initial free surface; its domain mean is removed, so the volume is unchanged.

@@ -4,8 +4,9 @@
 
 include("setup.jl")
 include("jra55_read_fix.jl")
-# The atmospheric pressure on the nested ocean ([atmosphere] pressure, off by default; see config.toml)
-get(config["atmosphere"], "pressure", false) && include("nested_pressure_fix.jl")
+# The atmospheric pressure on the nested ocean ([atmosphere] pressure, off by default; see config.toml). NumericalEarth
+# applies it to a nested ocean by itself, so switching it off needs nested_pressure_off.jl
+get(config["atmosphere"], "pressure", false) || include("nested_pressure_off.jl")
 
 # The bottom jets of partial cells (Oceananigans issue #6532) are fixed in Oceananigans itself since #6538 (on its main,
 # pinned in Project.toml); the run-time override of #6533 (partial_cell_fix.jl) is gone with it.
