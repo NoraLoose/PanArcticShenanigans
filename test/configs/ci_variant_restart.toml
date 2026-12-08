@@ -12,6 +12,24 @@ depth            = 5000
 bathymetry       = "GLORYS"
 bottom           = "full"
 
+[ocean]
+vertical_mixing_closure = "NEMO"       # #65's options, each at its non-default value (ci.toml has the defaults)
+nemo_parameters         = "glorys12"
+air_sea_fluxes          = "core"
+
+[sea_ice]
+air_ice_fluxes               = "core"
+air_ice_transfer_coefficient = 1.4e-3
+ice_salinity                 = 6
+ice_ocean_drag_coefficient   = 5e-3
+ice_compressive_strength     = 20000
+minimum_plastic_stress       = 1e-8
+ice_conductivity             = 2.034
+snow_conductivity            = 0.22
+albedo                       = "ccsm3"
+lead_closing_thickness       = 0.3     # sea_ice_lim2.jl
+ice_ocean_heat_flux          = "lim2"  # sea_ice_lim2.jl
+
 [time]
 start_date = 2005-09-05
 end_date   = 2005-09-08
