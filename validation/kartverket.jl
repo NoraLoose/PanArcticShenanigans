@@ -135,13 +135,14 @@ const ρ₀g = 1026 * 9.81
 function kartverket_inverse_barometer(stations, ends, window; atmosphere = "jra55", dir_kw = (;))
     lowercase(atmosphere) == "jra55" ||
         error("The inverse barometer from $atmosphere's pressure is not there yet: add it to validation/kartverket.jl")
-    years = Dates.year(first(ends) - window):Dates.year(last(ends))
+    from, to = first(ends) - window - Hour(3), last(ends) + Hour(3)
     times, pressure = DateTime[], Matrix{Float64}(undef, 0, length(stations))
-    for year in years
-        metadatum = Metadatum(:sea_level_pressure; dataset = MultiYearJRA55(), date = DateTime(year, 1, 1), dir_kw...)
+    for year in Dates.year(first(ends) - window):Dates.year(last(ends))   # not the year before for a start on 1 January
+        # The year's file, asked for at the first date needed in it (the real download is the whole year either way)
+        date = max(from, DateTime(year, 1, 1))
+        metadatum = Metadatum(:sea_level_pressure; dataset = MultiYearJRA55(), date = floor(date, Hour(3)), dir_kw...)
         path = Downloads.download(metadatum)   # NumericalEarth's: only if missing
-        t, p = jra55_station_pressure(path isa AbstractVector ? first(path) : path, stations;
-                                      from = first(ends) - window - Hour(3), to = last(ends) + Hour(3))
+        t, p = jra55_station_pressure(path isa AbstractVector ? first(path) : path, stations; from, to)
         append!(times, t)
         pressure = vcat(pressure, p)
     end
