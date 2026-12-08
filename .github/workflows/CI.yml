@@ -33,6 +33,6 @@ jobs:
     if: ${{ !cancelled() }}   # also when a model job failed: then the jobs that need its run make it themselves
     uses: ./.github/workflows/test-groups.yml
     with:
-      groups: '["validation", "validation_runs", "figures", "restart"]'
+      groups: '["validation", "validation_runs", "figures", "restart", "restart_variant"]'
       use_output: true
     secrets: inherit

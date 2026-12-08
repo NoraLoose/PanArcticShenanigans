@@ -1,5 +1,5 @@
 # ci_variant.toml continued from its latest checkpoint (day 2) to 8 September (restart = true): the restart path of
-# panarctic.jl, with the variant's options (group restart). Same experiment, so it appends to the output of
+# panarctic.jl, with the variant's options (group restart_variant). Same experiment, so it appends to the output of
 # ci_variant.toml.
 
 architecture = "CPU"

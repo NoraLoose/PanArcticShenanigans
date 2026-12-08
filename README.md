@@ -88,7 +88,7 @@ julia +1.13 --project=. plotting/transport_sections.jl  [config.toml]   # transp
 ## Tests
 
 The tests run the model on the CPU, the analysis, the validation and the figures on small synthetic data (no GPU, no
-downloads, no accounts), on every pull request ([CI](.github/workflows/CI.yml), seven jobs in parallel, with coverage on
+downloads, no accounts), on every pull request ([CI](.github/workflows/CI.yml), eight jobs in two stages, with coverage on
 [Codecov](https://codecov.io/gh/NoraLoose/PanArcticShenanigans)):
 
 ```bash
