@@ -17,8 +17,8 @@ bathymetry       = "GEBCO2026"   # "GEBCO2026" (15″, with IBCAO), "ETOPO" (ETO
 bottom           = "partial"     # "partial": bottom cells cut at the sea floor; "full": whole cells
 
 [ocean]
-closure = "CATKE"   # vertical mixing: "CATKE" or "NEMO" (NEMO's TKE scheme, as in GLORYS12; see panarctic.jl for its options)
-# nemo_parameters = "glorys12"   # with closure = "NEMO": "reference" (the default, NEMO 3.6–4.x namelist) or "glorys12"
+vertical_mixing_closure = "CATKE"   # vertical mixing: "CATKE" or "NEMO" (NEMO's TKE scheme, as in GLORYS12; see panarctic.jl for its options)
+# nemo_parameters = "glorys12"   # with vertical_mixing_closure = "NEMO": "reference" (the default, NEMO 3.6–4.x namelist) or "glorys12"
 air_sea_fluxes = "similarity"   # turbulent air–sea fluxes: "similarity" (NumericalEarth's) or "core" (Large & Yeager, as GLORYS12)
 
 [sea_ice]

@@ -1,4 +1,4 @@
-# Parameter sets for NEMO's TKE scheme ([ocean] closure = "NEMO", [ocean] nemo_parameters in the config), used by
+# Parameter sets for NEMO's TKE scheme ([ocean] vertical_mixing_closure = "NEMO", [ocean] nemo_parameters in the config), used by
 # panarctic.jl. Each gives the keyword arguments of GradientLimitedMixingLength, CriticalRichardsonStabilityFunction and
 # FixedSurfaceTKEEquation and the minimum TKE.
 #

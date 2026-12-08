@@ -311,7 +311,8 @@ end
     Pr⁻¹ = max(1 / stability_function.Prᵐᵃˣ, Riᶜ / max(Riᶜ, Ri))
     κc = max(Pr⁻¹ * max(K, κᵇ), κᵇ)
     unstable = nemo_unstable(i, j, k, grid, buoyancy, tracers)
-    κc = ifelse(unstable, mixing_length.κᵉᵛᵈ, κc)
+    κᵉᵛᵈ = mixing_length.κᵉᵛᵈ
+    κc = ifelse(unstable & (κᵉᵛᵈ > 0), κᵉᵛᵈ, κc)   # replaced, as NEMO's zdfevd; κᵉᵛᵈ = 0: off
     κc★ = min(κc, closure.maximum_tracer_diffusivity)
     FT = eltype(grid)
     return FT(κc★)

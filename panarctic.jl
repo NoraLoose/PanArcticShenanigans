@@ -46,7 +46,7 @@ using NumericalEarth.EarthSystemModels.InterfaceComputations: LargeYeagerTransfe
 
 bc = config["boundaries"]
 
-# Vertical mixing ([ocean] closure): "CATKE" (the default) or "NEMO", the base scheme of NEMO's TKE closure (zdftke.F90;
+# Vertical mixing ([ocean] vertical_mixing_closure): "CATKE" (the default) or "NEMO", the base scheme of NEMO's TKE closure (zdftke.F90;
 # no Langmuir or TKE-penetration terms, which NEMO switches off under sea ice), as GLORYS12 runs it. The closure is in
 # nemo_tke_vertical_diffusivity.jl, its parameter sets in nemo_tke_presets.jl. With "NEMO":
 #   nemo_parameters = "reference"       "reference" (NEMO 3.6–4.x reference namelist) or "glorys12" (the defaults of the
@@ -56,8 +56,11 @@ bc = config["boundaries"]
 #   nemo_convective_diffusivity = 100   tracer diffusivity (m²/s) where N² < 0 (rn_evd; 0 = off)
 ocean_settings = get(config, "ocean", Dict{String, Any}())
 sea_ice_settings = get(config, "sea_ice", Dict{String, Any}())
-closure_name = get(ocean_settings, "closure", "CATKE")
-closure_name in ("CATKE", "NEMO") || error("[ocean] closure must be \"CATKE\" or \"NEMO\", not \"$closure_name\"")
+haskey(ocean_settings, "closure") &&
+    error("[ocean] closure is now [ocean] vertical_mixing_closure (other closures, e.g. GM/Redi, may come later)")
+closure_name = get(ocean_settings, "vertical_mixing_closure", "CATKE")
+closure_name in ("CATKE", "NEMO") ||
+    error("[ocean] vertical_mixing_closure must be \"CATKE\" or \"NEMO\", not \"$closure_name\"")
 closure_name == "NEMO" && include("nemo_tke_presets.jl")   # on its own line: loads the closure into Oceananigans first
 closure = if closure_name == "CATKE"
     CATKEVerticalDiffusivity()
@@ -205,9 +208,13 @@ else
 end
 
 atmosphere    = JRA55PrescribedAtmosphere(arch; jra55..., dir_kw...)
+# The CCSM3 albedo needs the exposed surface temperature: the snow's top surface (also the ice's where there is no snow).
+# With snow, the ice's top_surface_temperature is the snow–ice interface (as in NumericalEarth's one_degree_simulation).
+exposed_surface_temperature = isnothing(sea_ice.model.snow_thermodynamics) ?
+    sea_ice.model.ice_thermodynamics.top_surface_temperature : sea_ice.model.snow_thermodynamics.top_surface_temperature
 radiation_kw  = albedo == "constant" ? (;) :
     (; sea_ice_surface = SurfaceRadiationProperties(SeaIceAlbedo(sea_ice.model.ice_thickness, sea_ice.model.snow_thickness,
-                                                                 sea_ice.model.ice_thermodynamics.top_surface_temperature), 1.0))
+                                                                 exposed_surface_temperature), 1.0))
 radiation     = JRA55PrescribedRadiation(arch; jra55..., dir_kw..., radiation_kw...)
 land          = JRA55PrescribedLand(child.grid; jra55..., dir_kw...)
 

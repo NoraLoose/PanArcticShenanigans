@@ -1,5 +1,5 @@
-# Smoke test of [ocean] closure = "NEMO": config_smoke_test.toml (~100 km grid, four days) with NEMO's TKE scheme and
-# GLORYS12's parameters instead of CATKE; the only change is [ocean] and the experiment name.
+# Smoke test of [ocean] vertical_mixing_closure = "NEMO": config_smoke_test.toml (~100 km grid, four days) with NEMO's
+# TKE scheme and GLORYS12's parameters instead of CATKE; the only change is [ocean] and the experiment name.
 #
 # Run with:  julia +1.13 --project=. panarctic.jl config_smoke_test_nemo.toml
 
@@ -14,8 +14,8 @@ bathymetry       = "GEBCO2026"   # "GEBCO2026" (15″, with IBCAO), "ETOPO" (ETO
 bottom           = "partial"     # "partial": bottom cells cut at the sea floor; "full": whole cells
 
 [ocean]
-closure         = "NEMO"       # NEMO's TKE scheme instead of CATKE
-nemo_parameters = "glorys12"   # GLORYS12's NEMO 3.1 TKE defaults
+vertical_mixing_closure = "NEMO"       # NEMO's TKE scheme instead of CATKE
+nemo_parameters         = "glorys12"   # GLORYS12's NEMO 3.1 TKE defaults
 
 [time]
 start_date = 1993-01-01   # initial condition (GLORYS); the run starts at 00:00 on this date

@@ -15,9 +15,9 @@ bathymetry       = "GEBCO2026"   # "GEBCO2026" (15″, with IBCAO), "ETOPO" (ETO
 bottom           = "partial"     # "partial": bottom cells cut at the sea floor; "full": whole cells
 
 [ocean]
-closure         = "NEMO"       # NEMO's TKE scheme, with
-nemo_parameters = "glorys12"   # GLORYS12's NEMO 3.1 TKE defaults
-air_sea_fluxes  = "core"       # CORE bulk formulae (Large & Yeager) over open water
+vertical_mixing_closure = "NEMO"       # NEMO's TKE scheme, with
+nemo_parameters         = "glorys12"   # GLORYS12's NEMO 3.1 TKE defaults
+air_sea_fluxes          = "core"       # CORE bulk formulae (Large & Yeager) over open water
 
 [sea_ice]
 air_ice_fluxes             = "core"     # constant transfer coefficients over sea ice (1.63e-3)
