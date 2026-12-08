@@ -1,0 +1,83 @@
+# Smoke test of every model option of patches 190–193 at once: config_smoke_test.toml (~100 km grid, four days) with
+# NEMO's TKE scheme, CORE fluxes and GLORYS12's LIM2 sea-ice values, including the two LIM2 options of sea_ice_lim2.jl.
+# The first two sections are the GLORYS12-like physics of the PanArctic hindcasts; the LIM2 lines below them are extra.
+#
+# Run with:  julia +1.13 --project=. panarctic.jl config_smoke_test_glorys12_physics.toml
+
+architecture = "GPU"   # "GPU" or "CPU"
+experiment   = "smoke_test_glorys12_physics"  # name of the run: output and figures go to output_dir/<experiment> and figure_dir/<experiment>
+
+[grid]
+spacing_km = 100    # largest horizontal grid spacing [km] (at the pole; ~15% finer near the Atlantic edge)
+Nz         = 20     # vertical levels
+depth      = 5000   # maximum depth (m)
+bathymetry       = "GEBCO2026"   # "GEBCO2026" (15″, with IBCAO), "ETOPO" (ETOPO 2022, 60″) or "GLORYS" (GLORYS's own sea floor)
+bottom           = "partial"     # "partial": bottom cells cut at the sea floor; "full": whole cells
+
+[ocean]
+vertical_mixing_closure = "NEMO"       # NEMO's TKE scheme, with
+nemo_parameters         = "glorys12"   # GLORYS12's NEMO 3.1 TKE defaults
+air_sea_fluxes          = "core"       # CORE bulk formulae (Large & Yeager) over open water
+
+[sea_ice]
+air_ice_fluxes             = "core"     # constant transfer coefficients over sea ice (1.63e-3)
+ice_salinity               = 6          # g/kg
+ice_ocean_drag_coefficient = 5e-3
+ice_compressive_strength   = 20000      # P*, N/m²
+albedo                     = "ccsm3"    # state-dependent sea-ice albedo
+minimum_plastic_stress     = 1e-8       # LIM2's creep limit
+ice_conductivity           = 2.034      # W m⁻¹ K⁻¹
+snow_conductivity          = 0.22       # W m⁻¹ K⁻¹
+air_ice_transfer_coefficient = 1.4e-3
+lead_closing_thickness     = 0.3        # m (sea_ice_lim2.jl)
+ice_ocean_heat_flux        = "lim2"     # LIM2's bulk ice–ocean heat flux (sea_ice_lim2.jl)
+
+[time]
+start_date = 1993-01-01   # initial condition (GLORYS); the run starts at 00:00 on this date
+end_date   = 1993-01-05   # the run ends at 00:00 on this date; for short tests a date and time, e.g. 1993-01-01T03:00
+dt_minutes = 10           # time step
+
+[atmosphere]
+forcing = "jra55"      # the atmosphere, for the run's own dates: "jra55" ("era5" still to add)
+pressure = false           # true: JRA55's sea-level pressure acts on the ocean (nested_pressure_fix.jl). Off for now: with it,
+                           # Fram Strait drifts far from GLORYS (1–5 Jan 1993, 15 km: day 4 −12.4 Sv, GLORYS −2.1, −5.6
+                           # without pressure; the same at 100 km), which looks like an error in the pressure path, not
+                           # physics. Main has had no pressure on the ocean since #43.
+inverse_barometer = false  # with pressure = true: GLORYS's η carries no response to the pressure (issue #37), so add the
+                           # inverse-barometer sea level −(pᵃ − ⟨pᵃ⟩)/(ρ₀g) to GLORYS's η at the open sides (Flather) and
+                           # to the initial free surface; its domain mean is removed, so the volume is unchanged.
+                           # Keep false with pressure = false: then neither the model nor GLORYS feels the pressure
+
+[output]
+average_hours   = 24      # time-averaged output (3D ocean, free surface, sea ice), written to output_dir
+checkpoint_days = 30      # how often the full model state is saved for restarts
+restart         = false   # true: continue from the latest checkpoint in output_dir
+monitor_hours   = 1       # monitor.csv: transports through the open sides, mean η against GLORYS's, volume budget,
+                          # fastest point (plotting/volume_budget.jl, plotting/max_speed.jl); 0 = off
+
+[transports]
+# Volume, heat, salt and freshwater transports through the sections and the open boundaries (see transports.jl).
+online                = true   # true: computed every time step and averaged over average_hours, written to arctic_transports.jld2
+reference_temperature = 0      # heat transport relative to this temperature (°C)
+reference_salinity    = 34.8   # freshwater transport relative to this salinity (g/kg)
+
+# The sections are in sections.toml, the same for every run (they are also boundaries of the PAN regions). All are
+# computed; to compute only some, list them: sections = ["fram_strait", "barents_sea_opening"]
+
+[boundaries]
+velocity_inflow_days = 0.0417   # oblique radiation on u, v: nudging timescale toward GLORYS on inflow (0.0417 days = 1 hour).
+                                # With 1 day, a partial bottom cell on the Atlantic open face drifted to −0.9 m/s
+                                # (GLORYS −0.26); 1 hour removes it and moves the section transports by < 0.1 Sv
+tracer_inflow_km     = 20  # T, S reservoir inflow relaxation length, both open sides
+relaxation_hours     = 6   # T, S and baroclinic u, v relax toward GLORYS in a ~2/3° band along the open sides
+                           # over this timescale; 0 = off (nested_ocean_model's default is 6)
+
+# Volume control (volume_control.jl): the net inflow through the two open sides together is pinned at every barotropic
+# substep, as NEMO and ROMS do; Flather splits it between the sides. Without it the domain's volume drifts from GLORYS's.
+follow_glorys_volume      = true   # true: the net inflow follows GLORYS's domain-mean η, with the surface freshwater handed back
+volume_relaxation_days    = 1      # with follow_glorys_volume: time over which the remaining drift from GLORYS's mean η is removed
+follow_glorys_tendency    = false  # with follow_glorys_volume: true also follows GLORYS's rate of change exactly
+# net_inflow_Sv           = 0.0    # with follow_glorys_volume = false: a constant net inflow instead (Sv, positive into the domain);
+                                   # with neither, Flather alone (no volume control)
+net_inflow_depth_exponent = 0.5    # the pin's correction to each boundary column ∝ Hᵖ: 0 uniform per length, 1 uniform velocity
+                                   # (NEMO, ROMS), 0.5 a uniform shift of GLORYS's η in Flather

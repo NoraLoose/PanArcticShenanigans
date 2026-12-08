@@ -1,6 +1,7 @@
 # The other branches of panarctic.jl and setup.jl, the same two days as ci.toml on the synthetic data
 # (test/runtests.jl): whole bottom cells, JRA55's sea-level pressure with the inverse barometer,
-# a constant net inflow instead of following GLORYS's volume, no relaxation band, no monitor, no online transports,
+# NEMO's TKE scheme, CORE fluxes and the LIM2 sea-ice settings (#65), a constant net inflow instead of following
+# GLORYS's volume, no relaxation band, no monitor, no online transports,
 # daily averages (so that its sea ice is compared with the NOAA/NSIDC CDR, on 6 September) and checkpoints every 12
 # hours, from which ci_variant_restart.toml continues. Compared with ci.toml as a second run (group validation_runs).
 
@@ -13,6 +14,24 @@ Nz               = 10
 depth            = 5000
 bathymetry       = "GLORYS"
 bottom           = "full"
+
+[ocean]
+vertical_mixing_closure = "NEMO"       # #65's options, each at its non-default value (ci.toml has the defaults)
+nemo_parameters         = "glorys12"
+air_sea_fluxes          = "core"
+
+[sea_ice]
+air_ice_fluxes               = "core"
+air_ice_transfer_coefficient = 1.4e-3
+ice_salinity                 = 6
+ice_ocean_drag_coefficient   = 5e-3
+ice_compressive_strength     = 20000
+minimum_plastic_stress       = 1e-8
+ice_conductivity             = 2.034
+snow_conductivity            = 0.22
+albedo                       = "ccsm3"
+lead_closing_thickness       = 0.3     # sea_ice_lim2.jl
+ice_ocean_heat_flux          = "lim2"  # sea_ice_lim2.jl
 
 [time]
 start_date = 2005-09-05
