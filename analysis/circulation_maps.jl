@@ -1,9 +1,13 @@
-# The mean circulation of a run against GLORYS's, in three layers, so that the pathways (not only the gateway
+# The mean circulation of a run against GLORYS's, in four layers, so that the pathways (not only the gateway
 # transports) can be checked: the surface layer (0–50 m: the freshwater and the ice, the Beaufort Gyre and the
-# Transpolar Drift), the Atlantic Water layer (200–500 m: the boundary current along the slopes) and the deep layer
-# (500 m to the bottom).
+# Transpolar Drift), the Pacific Water layer (50–200 m: the halocline, where Pacific Winter Water spreads from Bering
+# Strait along the Alaskan and Canadian slopes), the Atlantic Water layer (200–500 m: the boundary current along the
+# slopes) and the deep layer (500 m to the bottom).
 #
-#   julia --project=. analysis/circulation_maps.jl config.toml [--from yyyy-mm-dd] [--to yyyy-mm-dd] [--output-dir run folder]
+#   julia --project=. analysis/circulation_maps.jl config.toml [--from yyyy-mm-dd] [--to yyyy-mm-dd] [--zoom pacific] [--output-dir run folder]
+#
+# --zoom pacific: only the Pacific side, from Bering Strait through the Chukchi and Beaufort Seas and the Archipelago
+# to Baffin Bay (longitudes 165°E to 55°W, 63–82°N): finer arrows there; files named ..._pacific_<layer>.png.
 #
 # Default period: the run's first calendar month. Per layer, the mean velocity over the period: the model's daily
 # averages and GLORYS's daily means (the days of the model's averages), each averaged over the layer's depths
@@ -35,6 +39,7 @@ using Oceananigans.Operators: Azᶜᶜᶜ
 using CairoMakie, Dates, JLD2, Printf
 
 const circ_layers = [(name = "surface",  label = "0–50 m",         top = 0.0,   bottom = 50.0,  speed = 0.25),
+                     (name = "pacific",  label = "50–200 m",       top = 50.0,  bottom = 200.0, speed = 0.15),
                      (name = "atlantic", label = "200–500 m",      top = 200.0, bottom = 500.0, speed = 0.10),
                      (name = "deep",     label = "500 m – bottom", top = 500.0, bottom = Inf,   speed = 0.05)]
 
@@ -77,7 +82,11 @@ circ_A = [Azᶜᶜᶜ(i, j, 1, circ_underlying) for i in 1:circ_Nx, j in 1:circ_
 circ_zf = Float64.(collect(rnodes(circ_underlying, Face())))   # Nz + 1 interfaces, bottom first
 circ_zc = (circ_zf[1:end-1] .+ circ_zf[2:end]) ./ 2
 
-circ_north = findall(circ_φ .≥ 64)
+circ_zoom = command_line_option("zoom", "")
+circ_zoom in ("", "pacific") || error("--zoom $circ_zoom: only \"pacific\"")
+circ_in_pacific_box(λ, φ) = (λ ≥ 165 || λ ≤ -55) && 63 ≤ φ ≤ 82
+circ_north = circ_zoom == "pacific" ? findall(circ_in_pacific_box.(circ_λ, circ_φ)) : findall(circ_φ .≥ 64)
+isempty(circ_north) && error("No model cell in the window of --zoom $circ_zoom")
 circ_is = minimum(I[1] for I in circ_north):maximum(I[1] for I in circ_north)
 circ_js = minimum(I[2] for I in circ_north):maximum(I[2] for I in circ_north)
 circ_nx, circ_ny = length(circ_is), length(circ_js)
@@ -203,7 +212,7 @@ circ_codes = [code for code in circ_regions.codes if any(circ_regions.masks[code
 circ_table = Dict((code, l.name) => circ_region_numbers(circ_regions.masks[code][circ_is, circ_js], l)
                   for code in circ_codes for l in circ_layers)
 
-circ_name = "circulation_$(circ_from)_$(circ_to)"
+circ_name = "circulation_$(circ_from)_$(circ_to)" * (isempty(circ_zoom) ? "" : "_$circ_zoom")
 circ_report = IOBuffer()
 println(circ_report, "# Mean circulation: $experiment against GLORYS\n")
 println(circ_report, "Mean over $circ_from to $circ_to ($(length(circ_days)) days): the model's daily averages and GLORYS's ",
@@ -266,7 +275,7 @@ function circ_panel!(position, x, title, speed_max)
 end
 
 for l in circ_layers
-    figure = Figure(size = (1500, 850))
+    figure = Figure(size = isempty(circ_zoom) ? (1500, 850) : (1500, round(Int, 750 * circ_ny / circ_nx) + 150))
     Label(figure[0, 1:2], "$experiment: mean flow $(l.label), $circ_from to $circ_to (arrows: direction; 500 m isobath white)";
           fontsize = 18)
     circ_panel!(figure[1, 1], circ_model[l.name], "model", l.speed)
