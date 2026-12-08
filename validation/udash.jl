@@ -43,6 +43,7 @@ function udash_file(year)
     name = "ArcticOcean_phys_oce_$year"
     file = joinpath(raw_dir("UDASH"), "$name.txt")
     isfile(file) && return file
+    # COV_EXCL_START: downloads, faked by the tests (test/synthetic_data.jl)
     zip = joinpath(raw_dir("UDASH"), "$name.zip")
     download_from_tape("$udash_url/$name.zip", zip)
     run(`unzip -o -q $zip -d $(raw_dir("UDASH"))`)
@@ -81,6 +82,7 @@ function download_from_tape(url, path; wait = 30, attempts = 120, retries = 5)
     rm(path * ".part"; force = true)
     error("$url did not arrive within $(attempts * wait ÷ 60) minutes")
 end
+# COV_EXCL_STOP
 
 """
     read_udash_year(path)

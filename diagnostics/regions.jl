@@ -166,9 +166,9 @@ function connected_cells(cells, start; periodic = false)
     return connected
 end
 
-# The cells of `candidates` connected through each other to the northernmost of them
+# The cells of `candidates` connected through each other to the northernmost of them; none if there are no candidates
 connected_to_pole(φ, candidates; periodic = false) =
-    connected_cells(candidates, argmax(ifelse.(candidates, φ, -Inf)); periodic)
+    any(candidates) ? connected_cells(candidates, argmax(ifelse.(candidates, φ, -Inf)); periodic) : falses(size(candidates))
 
 # `basin` with the patches of other ocean columns it encloses: those that touch neither land nor the domain edge
 function fill_enclosed(basin, ocean; periodic = false)

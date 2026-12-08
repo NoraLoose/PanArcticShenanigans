@@ -12,7 +12,7 @@
 using TOML
 using Dates: Dates, Date, DateTime, Day, Month, firstdayofmonth
 
-isdefined(Main, :paths) || include("paths.jl")   # paths, data_dir (already there if config.jl was included)
+@isdefined(paths) || include("paths.jl")   # paths, data_dir (already there if config.jl was included)
 
 # The value after `--name` on the command line, or `default`
 function command_line_option(name, default = nothing)
@@ -20,7 +20,7 @@ function command_line_option(name, default = nothing)
     return isnothing(i) ? default : ARGS[i + 1]
 end
 
-validation_file = joinpath(@__DIR__, "validation.toml")
+validation_file = get(ENV, "PANARCTIC_VALIDATION", joinpath(@__DIR__, "validation.toml"))   # another file: the tests
 validation      = TOML.parsefile(validation_file)
 haskey(paths, "validation_dir") || @warn "No validation_dir in $paths_file: using validation_data (see paths.toml)"
 validation_dir  = abspath(get(paths, "validation_dir", "validation_data"))
