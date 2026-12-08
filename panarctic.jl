@@ -108,17 +108,10 @@ end
 
 # ## Atmosphere and coupled model
 
-# JRA55 for the run's own dates, so the winds match the GLORYS initial and boundary data ("multi_year"),
-# or the 1990–91 repeat year whatever the start date ("repeat_year"). Its time, like the model's, counts
-# from start_date; one extra day at the end covers the last time step.
+# The atmosphere ([atmosphere] forcing, config.jl), for the run's own dates, so the winds match the GLORYS initial and
+# boundary data. Its time, like the model's, counts from start_date; one extra day at the end covers the last time step.
 
-jra55 = if config["atmosphere"]["jra55"] == "multi_year"
-    (; dataset = MultiYearJRA55(), start_date, end_date = end_date + Day(1))
-elseif config["atmosphere"]["jra55"] == "repeat_year"
-    (; dataset = RepeatYearJRA55())
-else
-    error("Unknown JRA55 forcing \"$(config["atmosphere"]["jra55"])\"; use \"multi_year\" or \"repeat_year\"")
-end
+jra55 = (; dataset = MultiYearJRA55(), start_date, end_date = end_date + Day(1))   # atmosphere_forcing == "jra55"
 
 atmosphere    = JRA55PrescribedAtmosphere(arch; jra55..., dir_kw...)
 radiation     = JRA55PrescribedRadiation(arch; jra55..., dir_kw...)
@@ -196,6 +189,16 @@ simulation.output_writers[:sea_ice] = JLD2Writer(sea_ice.model, sea_ice_outputs;
                                                  filename = sea_ice_output_file,
                                                  schedule = AveragedTimeInterval(output["average_hours"] * hours),
                                                  overwrite_files = !restart)
+
+# The free surface alone, averaged over `free_surface_hours` (e.g. hourly, for tide gauges: storm surges last hours to
+# days, which daily means smooth out). One 2D field, so cheap: ~0.8 MB per output at 15 km. Off (0) by default.
+free_surface_hours = get(output, "free_surface_hours", 0)
+if free_surface_hours > 0
+    simulation.output_writers[:free_surface] = JLD2Writer(child, (; η);
+                                                          filename = free_surface_output_file,
+                                                          schedule = AveragedTimeInterval(free_surface_hours * hours),
+                                                          overwrite_files = !restart)
+end
 
 # Transports through the sections in [transports] and the open boundaries (transports.jl): computed every time step and
 # averaged over the same interval, so they include the covariance of velocity and tracers within each average, which

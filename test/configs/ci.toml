@@ -18,12 +18,13 @@ end_date   = 2005-09-07
 dt_minutes = 20
 
 [atmosphere]
-jra55             = "multi_year"
+forcing           = "jra55"
 pressure          = false
 inverse_barometer = false
 
 [output]
 average_hours   = 12
+free_surface_hours = 3   # the free surface alone, for the tide gauges
 checkpoint_days = 1
 restart         = false
 monitor_hours   = 3

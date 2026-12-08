@@ -83,6 +83,9 @@ end
         @test all_finite(joinpath(output("ci"), "arctic_sea_ice.jld2"), "h")
         h = last_saved(joinpath(output("ci"), "arctic_sea_ice.jld2"), "h")
         @test 0 ≤ minimum(h) && maximum(h) < 10
+        free_surface = joinpath(output("ci"), "arctic_free_surface.jld2")   # [output] free_surface_hours = 3
+        @test isfile(free_surface) && saved_times(free_surface) == 17            # the initial state and 16 3-hour means
+        @test all_finite(free_surface, "η")
         jldopen(joinpath(output("ci"), "arctic_transports.jld2")) do transports
             @test transports["metadata/units"]["volume"] == "Sv"
             @test haskey(transports, "sections/fram_strait/u_faces")
@@ -134,11 +137,21 @@ in_process = ("PANARCTIC_IN_PROCESS" => "true",)   # compare_with_validation.jl:
         @test isfile(joinpath(output("ci"), "sea_ice_pan.jld2"))
         @test !isfile(joinpath(output("ci"), "sea_ice_cdr_pan.jld2"))   # 12-hour averages: no comparison with the CDR
         @test isfile(joinpath(output("ci"), "tsubouchi_comparison.md"))
+        # The tide gauges (synthetic Kartverket), against the run's 3-hour free surface, without pressure on the ocean
+        jldopen(joinpath(output("ci"), "tide_gauges.jld2")) do file
+            @test length(file["codes"]) == 12 && file["window_hours"] == 3 && file["inverse_barometer_removed"]
+            @test size(file["η_model"]) == (16, 12) && all(isfinite, file["η_model"]) && all(isfinite, file["inverse_barometer"])
+            @test isnan(file["residual"][11, 1]) && count(isnan, file["residual"]) == 2   # Vardø's gap, 6–12 on the 6th
+            @test all(h -> h.n ≥ 14 && isfinite(h.r), file["hourly"])
+        end
         for figure in ("heat_content_pan.png", "freshwater_content_tsar.png", "temperature_profiles_pan.png",
                        "salinity_profiles_tsar.png", "sea_ice_extent_pan.png", "sea_ice_speed_tsar.png",
-                       "gateway_transports.png", "tsubouchi_comparison.png")
+                       "gateway_transports.png", "tsubouchi_comparison.png", "tide_gauges.png")
             @test isfile(joinpath(figures("ci"), figure))
         end
+        @test julia("plotting/tide_gauges.jl", config("ci"), "--from", "2005-09-06", "--to", "2005-09-07")   # a storm
+        @test isfile(joinpath(figures("ci"), "tide_gauges_2005-09-06_2005-09-07.png"))
+        @test !julia("plotting/tide_gauges.jl", config("ci"), "--from", "2006-01-01")                    # outside the run
         # Everything is there now: a second call computes nothing, and without figures stops there
         @test julia("analysis/compare_with_validation.jl", config("ci"), "--no-figures"; env = in_process)
     end
@@ -162,6 +175,14 @@ end
         jldopen(joinpath(output("ci_variant"), "sea_ice_cdr_pan.jld2")) do file
             @test length(file["dates"]) == 1
         end
+        # The tide gauges of both: the variant's ocean feels the pressure, so the inverse barometer stays in the observations
+        @test julia("analysis/tide_gauges.jl", config("ci_variant"))
+        jldopen(joinpath(output("ci_variant"), "tide_gauges.jld2")) do file
+            @test !file["inverse_barometer_removed"]
+            @test isequal(file["η_observed"], file["residual"])
+        end
+        @test julia("plotting/tide_gauges.jl", config("ci"), config("ci_variant"))   # over the windows both have
+        @test isfile(joinpath(compare, "tide_gauges.png")) && isfile(joinpath(compare, "tide_gauges.md"))
         @test !julia("plotting/ocean_content.jl", config("ci"), config("ci_variant"), "--colors", "red")   # one colour, two runs
         @test julia("analysis/ocean_diagnostics.jl", config("ci"), "--only", "content")
         @test !julia("analysis/ocean_diagnostics.jl", config("ci"), "--only", "everything")

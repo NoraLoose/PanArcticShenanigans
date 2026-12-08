@@ -19,7 +19,7 @@ PANARCTIC_TESTS=unit,model julia +1.13 --project=. test/runtests.jl   # some gro
 | [`runtests.jl`](runtests.jl) | the groups (below); each script runs as its own Julia process, as a user would run it |
 | [`unit.jl`](unit.jl) | functions on small hand-made inputs, with known answers (one process, seconds) |
 | [`configs/`](configs) | the model configs: `ci` (main run), `ci_variant` (the other option values), their restarts |
-| [`synthetic_data.jl`](synthetic_data.jl) | fakes of the datasets (GLORYS, JRA55, WOA23, TSAR, UDASH, NOAA CDR), written where the real ones would go |
+| [`synthetic_data.jl`](synthetic_data.jl) | fakes of the datasets (GLORYS, JRA55, WOA23, TSAR, UDASH, NOAA CDR, Kartverket's tide gauges), written where the real ones would go |
 | [`common.jl`](common.jl) | test folders, `julia(script, args...)`, readers of the model output |
 | [`real_data.jl`](real_data.jl) | the model and validation on the real GLORYS: weekly, not for coverage |
 

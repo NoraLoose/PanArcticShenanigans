@@ -3,7 +3,8 @@
 #   julia --project=. test/unit.jl test/configs/ci.toml
 #
 # Configuration and paths, the domain, the transport sections and formulas, the regions, the content, profile, sea-ice
-# and Atlantic Water diagnostics, the validation datasets' own formulas (UDASH's levels, the CDR's projection), and the validation
+# and Atlantic Water diagnostics, the validation datasets' own formulas (UDASH's levels, the CDR's projection, the tide
+# gauges' windows and pressure), the tide-gauge statistics, and the validation
 # settings. The numbers are checked on a small latitude-longitude box with a flat bottom, or on hand-made arrays, where
 # they are known exactly.
 
@@ -19,8 +20,11 @@ include("../diagnostics/atlantic_water.jl")
 include("../validation/glorys.jl")   # level_interfaces
 include("../validation/udash.jl")
 include("../validation/noaa_cdr.jl")
+include("../validation/kartverket.jl")
+include("../diagnostics/tide_gauges.jl")
 
 using Test, Dates
+using NumericalEarth.DataWrangling.NCDatasets: NCDataset, defVar   # a small pressure file for the tide gauges
 using Oceananigans.Operators: Δyᶠᶜᶜ, Δxᶜᶠᶜ
 
 @testset "Unit tests" begin
@@ -248,6 +252,8 @@ end
     @test stats.thickness[1] ≈ H / 2 && stats.core_temperature[1] ≈ 1 && stats.core_salinity[1] ≈ S₀
     @test stats.ocean_area[2] == 0 && isnan(stats.thickness[2])
     @test atlantic_water_file_settings(reference_density = 1000).reference_density == 1000.0
+    @test atmosphere_forcing == "jra55"
+    @test basename(free_surface_output_file) == "arctic_free_surface.jld2"
 end
 
 @testset "UDASH levels" begin
@@ -272,6 +278,71 @@ end
     cell_x, cell_y = cdr_columns(observed, fill(0.0, 1, 1), fill(90.0, 1, 1), trues(1, 1))
     @test (cell_x[1], cell_y[1]) == (2, 1)                                  # the pole: x = 0, y = 0
     @test cdr_on_columns(observed, cell_x, cell_y) == fill(0.3, 1, 1)
+end
+
+@testset "Tide gauges" begin
+    @test great_circle_km(10.0, 60.0, 10.0, 61.0) ≈ 6371 * π / 180
+    @test great_circle_km(0.0, 89.0, 180.0, 89.0) ≈ 2 * 6371 * π / 180   # over the pole
+
+    # The nearest wet cell: land (bottom ≥ 0) is skipped, however close
+    λ = [10.0 * i for i in 1:3, j in 1:3]
+    φ = [60.0 + j for i in 1:3, j in 1:3]
+    bottom = [-100.0 -50 0; -200 0 0; -300 -20 -10]
+    cell = only(nearest_wet_cells([(; lon = 20.0, lat = 62.0)], λ, φ, bottom))   # on the land cell (2, 2)
+    @test (cell.i, cell.j) == (2, 1) && cell.depth == 200 && cell.distance_km ≈ great_circle_km(20, 62, 20, 61)
+    @test only(nearest_wet_cells([(; lon = 30.0, lat = 63.0)], λ, φ, bottom)).distance_km ≈ 0
+    @test_throws ErrorException nearest_wet_cells([(; lon = 0.0, lat = 60.0)], λ, φ, zeros(3, 3))
+
+    # Statistics without the means, over the values both have
+    o = [0.1, -0.2, 0.3, 0.0, -0.1]
+    s = tide_gauge_statistics(o .+ 5, o)                          # an offset only
+    @test s.n == 5 && s.r ≈ 1 && s.rms < 1e-12 && s.σ_model ≈ s.σ_observed
+    @test tide_gauge_statistics(-o, o).r ≈ -1
+    @test tide_gauge_statistics(2o, o).rms ≈ std(o; corrected = false)
+    @test tide_gauge_statistics([NaN; o[2:end]], o).n == 4
+    @test isnan(tide_gauge_statistics([1.0, 2.0, NaN], [1.0, 2.0, 3.0]).r)   # fewer than 3
+
+    # Daily means of 6-hour windows, for days with at least 3 of their 4
+    ends = [DateTime(2005, 9, 5) + Hour(6k) for k in 1:8]
+    model, observed = collect(1.0:8), collect(11.0:18)
+    observed[2] = NaN                                             # 3 of 4 on the 5th
+    model[6] = model[7] = NaN                                     # 2 of 4 on the 6th
+    days, m, obs = daily_means(model, observed, ends, Hour(6))
+    @test days == [Date(2005, 9, 5), Date(2005, 9, 6)]
+    @test m[1] ≈ (1 + 3 + 4) / 3 && obs[1] ≈ (11 + 13 + 14) / 3
+    @test isnan(m[2]) && isnan(obs[2])
+
+    # Kartverket: the synthetic stations and series (test/synthetic_data.jl)
+    vardø = only(kartverket_stations(["VAW"]))
+    @test vardø.name == "Vardø" && 31 < vardø.lon < 32
+    @test_throws ErrorException kartverket_stations(["NOWHERE"])
+    times, observation, prediction = kartverket_series("VAW", DateTime(2005, 9, 5), DateTime(2005, 9, 6))
+    @test length(times) == 144 && first(times) == DateTime(2005, 9, 5) && all(isfinite, observation)
+    window = Hour(3)
+    window_ends = [DateTime(2005, 9, 6, 3), DateTime(2005, 9, 6, 9), DateTime(2005, 9, 6, 12), DateTime(2005, 9, 6, 15)]
+    residual = kartverket_window_residuals("VAW", window_ends, window)
+    @test isnan(residual[2]) && isnan(residual[3])                # no observations from 6 to 12
+    t, o, p = kartverket_series("VAW", DateTime(2005, 9, 6, 0, 10), DateTime(2005, 9, 6, 3, 10))
+    @test residual[1] ≈ mean(o .- p)                              # the samples in (end − window, end]
+    @test isfinite(residual[4])
+
+    # The pressure at the stations: bilinear, across the date line too, and linear in time
+    file = joinpath(mktempdir(), "psl.nc")
+    lon, lat = [0.0, 90, 180, 270], [60.0, 70, 80]
+    f(λ, φ, n) = 100_000 + λ + 10φ + 100n
+    NCDataset(file, "c") do ds
+        defVar(ds, "lon", lon, ("lon",))
+        defVar(ds, "lat", lat, ("lat",))
+        defVar(ds, "time", [DateTime(2005, 9, 5) + Hour(3n) for n in 0:2], ("time",))
+        defVar(ds, "psl", [f(λ, φ, n) for λ in lon, φ in lat, n in 0:2], ("lon", "lat", "time"))
+    end
+    stations = [(; lon = 45.0, lat = 65.0), (; lon = -45.0, lat = 75.0)]   # -45° = 315°, between 270° and 0°
+    times, p = jra55_station_pressure(file, stations; to = DateTime(2005, 9, 5, 3))
+    @test times == [DateTime(2005, 9, 5), DateTime(2005, 9, 5, 3)]
+    @test p[:, 1] ≈ [f(45, 65, n) for n in 0:1]
+    @test p[:, 2] ≈ [(f(270, 75, n) + f(0, 75, n)) / 2 for n in 0:1]
+    @test interpolate_in_time(times, p, DateTime(2005, 9, 5, 1)) ≈ p[1, :] .+ (p[2, :] .- p[1, :]) ./ 3
+    @test_throws ErrorException interpolate_in_time(times, p, DateTime(2005, 9, 6))
 end
 
 @testset "Validation settings" begin

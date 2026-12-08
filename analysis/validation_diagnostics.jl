@@ -12,6 +12,7 @@
 #   julia +1.13 --project=. analysis/validation_diagnostics.jl UDASH [--run config.toml]   (all years, or the run's within them)
 #   julia +1.13 --project=. analysis/validation_diagnostics.jl GLORYS --run config.toml
 #   julia +1.13 --project=. analysis/validation_diagnostics.jl GLORYS --from 1993-01-01 --to 1993-03-01
+#   julia +1.13 --project=. analysis/validation_diagnostics.jl Kartverket --run config.toml   (the download only)
 #
 # GLORYS: the days of a run (--run: its config's start_date to end_date), with the transports through its sections; or
 # the contents and profiles only, from --from up to, not including, --to. The contents and profiles are of GLORYS's
@@ -72,6 +73,14 @@ elseif dataset == "UDASH"
                      udash_ts_profiles!(options, years; set_names)
 elseif dataset == "TSAR"
     tsar_ts_profiles!(options; set_names)
+elseif dataset == "Kartverket"
+    # Only the download: the comparison is with each run's hourly free surface (analysis/tide_gauges.jl). For a cluster
+    # whose compute nodes have no internet: run this on a login node first.
+    isnothing(run_config) && error("Kartverket needs --run config.toml: the stations' observations of the run's years")
+    include("../validation/kartverket.jl")
+    for s in kartverket_stations(String.(options["stations"])), y in unique(year.(glorys_days()))
+        kartverket_year_file(s.code, y)
+    end
 elseif dataset == "NOAA_CDR"
     @info "The NOAA/NSIDC CDR is compared with each run on its own columns: analysis/sea_ice_diagnostics.jl <config>"
 else

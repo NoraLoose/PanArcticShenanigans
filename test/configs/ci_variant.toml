@@ -1,5 +1,5 @@
 # The other branches of panarctic.jl and setup.jl, the same two days as ci.toml on the synthetic data
-# (test/runtests.jl): whole bottom cells, JRA55's sea-level pressure with the inverse barometer, the repeat-year JRA55,
+# (test/runtests.jl): whole bottom cells, JRA55's sea-level pressure with the inverse barometer,
 # a constant net inflow instead of following GLORYS's volume, no relaxation band, no monitor, no online transports,
 # daily averages (so that its sea ice is compared with the NOAA/NSIDC CDR, on 6 September) and checkpoints every 12
 # hours, from which ci_variant_restart.toml continues. Compared with ci.toml as a second run (group validation_runs).
@@ -20,12 +20,13 @@ end_date   = 2005-09-07
 dt_minutes = 20
 
 [atmosphere]
-jra55             = "repeat_year"
+forcing           = "jra55"
 pressure          = true
 inverse_barometer = true
 
 [output]
 average_hours   = 24
+free_surface_hours = 3   # the free surface alone, for the tide gauges
 checkpoint_days = 0.5   # for the restart test (ci_variant_restart.toml)
 restart         = false
 monitor_hours   = 0

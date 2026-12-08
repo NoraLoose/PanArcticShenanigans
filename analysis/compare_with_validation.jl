@@ -127,6 +127,12 @@ else
     isfile(sea_ice_output_file) && any(ice_outdated(sea_ice_file(set)) for set in set_names) &&
         step("The run's sea ice", "analysis/sea_ice_diagnostics.jl", config_file)
 
+    # The run's hourly free surface against the tide gauges, if the run wrote it ([output] free_surface_hours)
+    tide_gauge_file = joinpath(run_diagnostics_dir, "tide_gauges.jld2")
+    haskey(validation["datasets"], "Kartverket") && isfile(free_surface_output_file) &&
+        (!isfile(tide_gauge_file) || mtime(tide_gauge_file) < mtime(free_surface_output_file)) &&
+        step("The run's free surface against the tide gauges", "analysis/tide_gauges.jl", config_file)
+
     # 4. Figures
     if figures_wanted
         step("Content figures", "plotting/ocean_content.jl", config_file)
@@ -135,6 +141,8 @@ else
                                       @info "No sea-ice output ($sea_ice_output_file): no sea-ice figures"
         isfile(transport_output_file) ? step("Gateway transports", "plotting/gateway_transports.jl", config_file) :
                                         @info "No online transports ($transport_output_file): no gateway figure"
+        isfile(tide_gauge_file) ? step("Tide gauges", "plotting/tide_gauges.jl", config_file) :
+                                  @info "No tide-gauge comparison ($tide_gauge_file): no tide-gauge figure"
         first(run_days) < Date(2006, 9, 1) && last(run_days) ≥ Date(2005, 9, 5) && isfile(transport_output_file) &&
             step("Against Tsubouchi et al. (2018)", "analysis/tsubouchi_comparison.jl", config_file)
         @info "Figures in $figure_dir"

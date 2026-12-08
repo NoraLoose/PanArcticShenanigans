@@ -18,12 +18,13 @@ end_date   = 2005-09-08
 dt_minutes = 20
 
 [atmosphere]
-jra55             = "repeat_year"
+forcing           = "jra55"
 pressure          = true
 inverse_barometer = true
 
 [output]
 average_hours   = 24
+free_surface_hours = 3   # the free surface alone, for the tide gauges
 checkpoint_days = 0.5   # for the restart test (ci_variant_restart.toml)
 restart         = true
 monitor_hours   = 0
