@@ -21,11 +21,18 @@ length(configs) ≤ length(run_colors) ||
 figures = length(configs) == 1 ? figure_dir : mkpath(joinpath(paths["figure_dir"], "compare_" * join(experiments, "_")))
 title   = join(experiments, ", ")
 
+# A run's diagnostics folder: for the first run config.jl's run_diagnostics_dir (which follows --output-dir), for the
+# others diagnostics_dir/<experiment>, or output_dir/<experiment> without diagnostics_dir, as config.jl
+function run_folder(c)
+    c === first(configs) && return run_diagnostics_dir
+    base = isempty(get(paths, "diagnostics_dir", "")) ? paths["output_dir"] : paths["diagnostics_dir"]
+    return joinpath(base, get(c, "experiment", ""))
+end
+
 # A run's diagnostics file `name`_<set>.jld2 (e.g. "ocean_content"), with its dates as DateTime, its start, and its
 # averaging window
 function read_run(c, experiment, name, set)
-    base = isempty(get(paths, "diagnostics_dir", "")) ? paths["output_dir"] : paths["diagnostics_dir"]   # as config.jl
-    file = joinpath(base, get(c, "experiment", ""), "$(name)_$(lowercase(set)).jld2")
+    file = joinpath(run_folder(c), "$(name)_$(lowercase(set)).jld2")
     isfile(file) || error("No $file: run analysis/ocean_diagnostics.jl for $experiment first")
     d = read_entries(file)
     return merge(d, (; dates = DateTime.(d.dates), start = DateTime(c["time"]["start_date"]),
