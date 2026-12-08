@@ -23,12 +23,12 @@ const tsar_size = 3082908   # bytes (MD5 5f21e636b648ac5d496b2f4205af7f25)
 # The observations file in <validation_dir>/TSAR/raw, downloaded from the Arctic Data Center if it is not there
 function tsar_file()
     file = joinpath(raw_dir("TSAR"), "TS_Arctic_Regions_Observed_1970_2017.nc")
-    if !isfile(file)
+    if !isfile(file)   # COV_EXCL_START: downloads, faked by the tests (test/synthetic_data.jl)
         @info "Downloading the TSAR observations from the NSF Arctic Data Center"
         Downloads.download(tsar_url, file * ".part")
         filesize(file * ".part") == tsar_size || error("The TSAR download is not the expected file ($tsar_url)")
         mv(file * ".part", file)
-    end
+    end                # COV_EXCL_STOP
     return file
 end
 

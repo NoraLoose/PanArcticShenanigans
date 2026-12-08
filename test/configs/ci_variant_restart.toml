@@ -1,0 +1,44 @@
+# ci_variant.toml continued from its latest checkpoint (day 2) to 8 September (restart = true): the restart path of
+# panarctic.jl, with the variant's options (group restart_variant). Same experiment, so it appends to the output of
+# ci_variant.toml.
+
+architecture = "CPU"
+experiment   = "ci_variant"
+
+[grid]
+spacing_km       = 100
+Nz               = 10
+depth            = 5000
+bathymetry       = "GLORYS"
+bottom           = "full"
+
+[time]
+start_date = 2005-09-05
+end_date   = 2005-09-08
+dt_minutes = 20
+
+[atmosphere]
+forcing           = "jra55"
+pressure          = true
+inverse_barometer = true
+
+[output]
+average_hours   = 24
+free_surface_hours = 3   # the free surface alone, for the tide gauges
+checkpoint_days = 0.5   # for the restart test (ci_variant_restart.toml)
+restart         = true
+monitor_hours   = 0
+
+[transports]
+online                = false
+reference_temperature = 0
+reference_salinity    = 34.8
+sections              = ["fram_strait", "barents_sea_opening", "davis_strait"]   # Bering Strait is closed with whole cells at 100 km
+
+[boundaries]
+velocity_inflow_days      = 0.0417
+tracer_inflow_km          = 20
+relaxation_hours          = 0
+follow_glorys_volume      = false
+net_inflow_Sv             = 0.0
+net_inflow_depth_exponent = 0

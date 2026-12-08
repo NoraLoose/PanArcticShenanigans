@@ -23,7 +23,7 @@ end_date   = 2005-11-01   # the run ends at 00:00 on this date; for short tests 
 dt_minutes = 10           # time step
 
 [atmosphere]
-jra55 = "multi_year"   # "multi_year": JRA55 for the run's own dates; "repeat_year": the 1990–91 repeat year
+forcing = "jra55"      # the atmosphere, for the run's own dates: "jra55" ("era5" still to add)
 pressure = false           # true: JRA55's sea-level pressure acts on the ocean (nested_pressure_fix.jl). Off for now: with it,
                            # Fram Strait drifts far from GLORYS (1–5 Jan 1993, 15 km: day 4 −12.4 Sv, GLORYS −2.1, −5.6
                            # without pressure; the same at 100 km), which looks like an error in the pressure path, not
@@ -35,6 +35,8 @@ inverse_barometer = false  # with pressure = true: GLORYS's η carries no respon
 
 [output]
 average_hours   = 24      # time-averaged output (3D ocean, free surface, sea ice), written to output_dir
+free_surface_hours = 0    # free surface alone, averaged over this many hours (1: hourly, for tide gauges), written to
+                          # arctic_free_surface.jld2 (~20 MB a day at 15 km); 0 = off
 checkpoint_days = 30      # how often the full model state is saved for restarts
 restart         = false   # true: continue from the latest checkpoint in output_dir
 monitor_hours   = 1       # monitor.csv: transports through the open sides, mean η against GLORYS's, volume budget,

@@ -1,5 +1,8 @@
 # PanArcticShenanigans
 
+[![CI](https://github.com/NoraLoose/PanArcticShenanigans/actions/workflows/CI.yml/badge.svg)](https://github.com/NoraLoose/PanArcticShenanigans/actions/workflows/CI.yml)
+[![codecov](https://codecov.io/gh/NoraLoose/PanArcticShenanigans/graph/badge.svg)](https://codecov.io/gh/NoraLoose/PanArcticShenanigans)
+
 Panarctic configuration, adapted from the Barents Sea regional example [here](https://github.com/NumericalEarth/BjerknesWorkshop/blob/main/tutorials/day2/notebooks/02_barents_sea_regional.ipynb).
 
 https://github.com/user-attachments/assets/6f6c94c5-4a65-4a45-ad01-e083ba5aa039
@@ -87,3 +90,21 @@ julia +1.13 --project=. plotting/transport_sections.jl  [config.toml]   # transp
 ```
 
 `surface_movie.jl` only reads the output files and doesn't need a GPU. The others build the grid (and `glorys_free_surface.jl` reads the GLORYS data), so run them where `panarctic.jl` runs.
+
+## Tests
+
+The tests run the model on the CPU, the analysis, the validation and the figures on small synthetic data (no GPU, no
+downloads, no accounts), on every pull request ([CI](.github/workflows/CI.yml), eight jobs in two stages, with coverage on
+[Codecov](https://codecov.io/gh/NoraLoose/PanArcticShenanigans)):
+
+```bash
+julia +1.13 --project=. test/runtests.jl                          # all groups, about an hour
+PANARCTIC_TESTS=unit julia +1.13 --project=. test/runtests.jl     # one group: see test/runtests.jl
+```
+
+Output goes to `test/work/` (`PANARCTIC_TEST_DIR` to change it). The synthetic data are in
+[`test/synthetic_data.jl`](test/synthetic_data.jl), the test configs in [`test/configs/`](test/configs). Once a week (and
+by hand), [Real data](.github/workflows/real-data.yml) runs the model and its comparison with GLORYS on the real GLORYS
+([`test/real_data.jl`](test/real_data.jl); needs the Copernicus Marine secrets).
+
+What the tests cover and where to add one: [`test/README.md`](test/README.md).

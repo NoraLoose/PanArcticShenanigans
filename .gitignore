@@ -1,1 +1,7 @@
 paths_local.toml
+
+# Test runs (test/runtests.jl, test/real_data.jl) and coverage
+test/work/
+test/work_real_data/
+*.cov
+lcov.info

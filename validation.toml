@@ -48,3 +48,15 @@ every_days       = 5      # the days compared with GLORYS's sea ice and the NOAA
 # NOAA/NSIDC Climate Data Record of passive-microwave sea-ice concentration, version 4 (daily, 25 km; validation/noaa_cdr.jl),
 # 1987–present: concentration only (area, extent), compared with each run on the run's own columns where the observation is
 # valid (outside the pole hole and the coasts). Downloaded from NOAA NCEI into <validation_dir>/NOAA_CDR/raw.
+
+[datasets.Kartverket]
+# Norwegian tide gauges of Kartverket (validation/kartverket.jl; © Kartverket, CC BY 4.0), every 10 minutes: observation
+# and tidal prediction, downloaded from Kartverket's open API into <validation_dir>/Kartverket/raw. Compared with the
+# run's hourly free surface ([output] free_surface_hours) by analysis/tide_gauges.jl. The prediction is the
+# astronomical tide only, so the residual, observation − prediction, holds the rest: wind setup, the inverse barometer
+# and more. The run's ocean feels no air pressure ([atmosphere] pressure = false), so the inverse barometer (from JRA55)
+# is subtracted from that residual: (observation − prediction) − inverse barometer is compared with η.
+# The stations: on the open coast, where the 15 km grid has open water within about 30 km, not inside the fjords it
+# cannot resolve (Narvik, Oslo, Oscarsborg, Trondheim, Tromsø, Harstad, Heimsjøen and Bergen are left out); Ny-Ålesund,
+# in Kongsfjorden, as the one station in the Arctic.
+stations = ["VAW", "HVG", "ANX", "KAB", "BOO", "KSU", "AES", "MAY", "TRG", "HRO", "VIK", "NYA"]
