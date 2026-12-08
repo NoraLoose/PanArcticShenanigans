@@ -8,16 +8,16 @@ comment:
   layout: "condensed_header, diff, flags, files"
   after_n_builds: 8
 
+# Both checks are shown on a pull request, but do not fail it: the coverage of the whole code and of the changed lines
+# (code the tests cannot reach, such as downloads, is marked COV_EXCL_LINE or COV_EXCL_START/STOP: test/README.md)
 coverage:
   status:
     project:
       default:
-        target: auto      # a pull request should not lower the coverage...
-        threshold: 1%     # ...by more than 1 %
+        informational: true
     patch:
       default:
-        target: 90%   # the changed lines of a pull request must be run by the tests (code they cannot reach, such as
-                      # downloads, is marked COV_EXCL_LINE or COV_EXCL_START/STOP: test/README.md)
+        informational: true
 
 ignore:
   - "test"

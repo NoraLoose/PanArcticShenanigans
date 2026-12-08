@@ -46,7 +46,8 @@ What has worked well so far:
 | a new validation dataset (or input dataset of the model) | Add a small fake of its files to `synthetic_data.jl`: smooth, in the real files' format, written where the real download would go, so the code that reads it runs unchanged. Its diagnostics then run in the `validation` group. |
 | code CI can't run (downloads, which the fakes replace) | Mark it `# COV_EXCL_LINE`, or between `# COV_EXCL_START` and `# COV_EXCL_STOP`, with a short reason, so it doesn't count against coverage. |
 
-Codecov flags a pull request when less than 90 % of its changed lines are run ([`codecov.yml`](../codecov.yml)).
+Codecov shows on each pull request how much of the code, and of its changed lines, the tests run
+([`codecov.yml`](../codecov.yml)); the numbers are for information and do not fail the pull request.
 
 ## Keeping it quick
 
