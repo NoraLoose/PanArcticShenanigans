@@ -8,13 +8,15 @@
 #
 #   unit             unit tests (test/unit.jl), and the validation datasets' diagnostics that need no run
 #   model            the main run (test/configs/ci.toml), the offline transports
-#   variant          the other options of panarctic.jl (test/configs/ci_variant.toml), the offline transports, and its
-#                    restart (ci_variant_restart.toml)
+#   variant          the other options of panarctic.jl (test/configs/ci_variant.toml), the offline transports
 #   validation       compare_with_validation.jl for the main run
 #   validation_runs  compare_with_validation.jl for the main run and the variant together (two runs)
 #   figures          the plotting scripts, on the main run
-#   restart          the main run's restart from its day-2 checkpoint (ci_restart.toml); last, as it appends to the
-#                    main run's output
+#   restart          the main run's restart from its day-2 checkpoint (ci_restart.toml)
+#   restart_variant  the variant's restart from its day-2 checkpoint (ci_variant_restart.toml)
+#
+# The restarts come last, as they append to the runs' output, which the other groups expect as the runs left it. Each
+# runs the model once (one Julia process): a job that ran it twice compiled it twice and took up to 50 minutes.
 #
 # Nearly all of a group's time is compiling, about 15 minutes for the model: model time costs little. So each model run
 # is made once (model_run): on GitHub by the jobs of the groups model and variant, whose output the other jobs download
@@ -27,7 +29,7 @@
 # and validation diagnostics (cleared at the start; the output not with PANARCTIC_KEEP_OUTPUT=true).
 
 include("common.jl")   # repo, work, julia(), the folders of the run outputs
-const all_groups = ["unit", "model", "variant", "validation", "validation_runs", "figures", "restart"]
+const all_groups = ["unit", "model", "variant", "validation", "validation_runs", "figures", "restart", "restart_variant"]
 const groups = split(get(ENV, "PANARCTIC_TESTS", join(all_groups, ",")), ",")
 issubset(groups, all_groups) || error("PANARCTIC_TESTS = $(join(groups, ",")): some of $(join(all_groups, ", "))")
 const keep_output = get(ENV, "PANARCTIC_KEEP_OUTPUT", "false") == "true"
@@ -111,15 +113,6 @@ end
         @test julia("analysis/transports.jl", config("ci_variant"))               # the three chosen sections
         @test isfile(joinpath(output("ci_variant"), "arctic_transports_offline.jld2"))
     end
-
-    # Its own Julia process: in this group's process it would not save compiling, as panarctic.jl defines the model's
-    # functions and types anew in each module, and so compiles the model again
-    @testset "Restart from the latest checkpoint" begin
-        @test julia("panarctic.jl", config("ci_variant_restart"))
-        @test saved_times(ocean) == 4                        # a day more, appended
-        @test all_finite(ocean, "T")
-        @test TOML.parsefile(joinpath(output("ci_variant"), "config.toml"))["output"]["restart"]   # the latest run's config
-    end
 end
 
 in_process = ("PANARCTIC_IN_PROCESS" => "true",)   # compare_with_validation.jl: its steps in its own process
@@ -154,7 +147,7 @@ end
 "validation_runs" in groups && @testset "Validation of two runs together" begin
     @test model_run("ci") && model_run("ci_variant")
     @testset "compare_with_validation.jl" begin
-        # The variant: other options, daily averages, a day longer (its restart), no online transports
+        # The variant: other options, daily averages, no online transports
         @test julia("analysis/compare_with_validation.jl", config("ci"), config("ci_variant"),
                     "--colors", "red,royalblue", "--from", "2005-09-05", "--to", "2005-09-06"; env = in_process)
         @test isfile(joinpath(figures("ci"), "tsubouchi_comparison.png"))
@@ -194,7 +187,7 @@ end
     end
 end
 
-# Last: the restart appends to the main run's output, which the groups above expect as the run left it
+# Last, the restarts: they append to the runs' output, which the groups above expect as the runs left it
 "restart" in groups && @testset "Restart of the main run (panarctic.jl)" begin
     @test model_run("ci")
     # From the latest checkpoint (day 2) to 2.5 days, the net inflow following GLORYS's tendency too
@@ -204,6 +197,16 @@ end
     @test all_finite(ocean, "T") && all_finite(ocean, "S") && all_finite(ocean, "u")
     @test all_finite(joinpath(output("ci"), "arctic_sea_ice.jld2"), "h")
     @test TOML.parsefile(joinpath(output("ci"), "config.toml"))["output"]["restart"]   # the latest run's config
+end
+
+"restart_variant" in groups && @testset "Restart of the variant (panarctic.jl)" begin
+    @test model_run("ci_variant")
+    # From the latest checkpoint (day 2) to day 3, with the variant's options
+    @test julia("panarctic.jl", config("ci_variant_restart"))
+    ocean = joinpath(output("ci_variant"), "arctic_ocean.jld2")
+    @test saved_times(ocean) == 4                        # the initial state, two daily averages and the restart's
+    @test all_finite(ocean, "T") && all_finite(ocean, "S")
+    @test TOML.parsefile(joinpath(output("ci_variant"), "config.toml"))["output"]["restart"]   # the latest run's config
 end
 
 end

@@ -27,11 +27,12 @@ PANARCTIC_TESTS=unit,model julia +1.13 --project=. test/runtests.jl   # some gro
 |---|---|
 | `unit` | `unit.jl`, and the validation datasets' diagnostics that need no run |
 | `model` | the main run (`ci`: 2 days, 12-hour averages), offline transports |
-| `variant` | `ci_variant` (the same 2 days, daily averages, the other options), offline transports, its restart (a 3rd day) |
+| `variant` | `ci_variant` (the same 2 days, daily averages, the other options), offline transports |
 | `validation` | `compare_with_validation.jl` for `ci` |
 | `validation_runs` | `compare_with_validation.jl` for `ci` and `ci_variant` together |
 | `figures` | the plotting scripts, on `ci` |
 | `restart` | `ci`'s restart (`ci_restart`); last, as it appends to `ci`'s output |
+| `restart_variant` | `ci_variant`'s restart (`ci_variant_restart`, a 3rd day); last, as it appends to `ci_variant`'s output |
 
 ## Where to add a test
 
@@ -59,6 +60,9 @@ the model; simulated time costs little. So:
 - Jobs are aimed at under 30 minutes (the limit is 60). When a group gets close, it can be split into a new group: a
   job more in the same stage adds no wall-clock time. A new group goes in `all_groups` (`runtests.jl`), a stage of
   `CI.yml`, and `after_n_builds` in [`codecov.yml`](../codecov.yml).
+- Each job runs the model at most once (one `panarctic.jl` process, 20–25 minutes on GitHub). A job that ran it twice
+  took up to 50 minutes, so a second run, such as a restart, works best as a job of its own in the second stage,
+  starting from the first stage's output (`restart`, `restart_variant`).
 - Running scripts in one process doesn't save compiling `panarctic.jl`: it defines its functions and types anew in
   each module, so the model compiles again. `compare_with_validation.jl`'s steps do share it
   (`PANARCTIC_IN_PROCESS=true`).
