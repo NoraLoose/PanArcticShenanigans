@@ -7,7 +7,7 @@
 #
 # or in a REPL (a new module name per run):
 #
-#   empty!(ARGS); append!(ARGS, ["--from", "2004-09-01", "--to", "2006-09-01"])
+#   empty!(Base.ARGS); append!(Base.ARGS, ["--from", "2004-09-01", "--to", "2006-09-01"])
 #   @eval module GlorysDownload1; include("analysis/download_glorys.jl"); end
 #
 # Options: --from, --to (first and last day, both included), --variables (comma-separated, default: all nine below),

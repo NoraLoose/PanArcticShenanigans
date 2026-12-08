@@ -155,6 +155,20 @@ in_process = ("PANARCTIC_IN_PROCESS" => "true",)   # compare_with_validation.jl:
         # Everything is there now: a second call computes nothing, and without figures stops there
         @test julia("analysis/compare_with_validation.jl", config("ci"), "--no-figures"; env = in_process)
     end
+    @testset "--output-dir" begin
+        # A run read from its own folder: the reports and figures go there too
+        @test julia("plotting/sea_ice.jl", config("ci"), "--output-dir", output("ci"))
+        @test isfile(joinpath(output("ci"), "sea_ice_extent_pan.png")) && isfile(joinpath(output("ci"), "sea_ice_pan.md"))
+        @test !julia("plotting/sea_ice.jl", config("ci"), "--output-dir")                               # no folder
+        @test !julia("plotting/sea_ice.jl", config("ci"), "--output-dir", joinpath(work, "no_such_run"))
+    end
+    @testset "GLORYS over the domain" begin
+        # The domain-wide files (synthetic here), one per variable and day; a second call finds them all
+        @test julia("analysis/download_glorys.jl", "--from", "2005-09-05", "--to", "2005-09-06",
+                    "--variables", "temperature,free_surface")
+        @test julia("analysis/download_glorys.jl", "--from", "2005-09-05", "--to", "2005-09-06",
+                    "--variables", "temperature,free_surface", "--dry-run")
+    end
 end
 
 "validation_runs" in groups && @testset "Validation of two runs together" begin
