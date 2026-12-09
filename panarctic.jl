@@ -88,6 +88,17 @@ bottom_drag_kw = haskey(ocean_settings, "bottom_drag_coefficient") ?
     (; bottom_drag_coefficient = Float64(ocean_settings["bottom_drag_coefficient"])) : (;)
 @info "Bottom drag coefficient: $(get(bottom_drag_kw, :bottom_drag_coefficient, "NumericalEarth's default (0.003)"))"
 
+# Momentum advection next to walls ([ocean] momentum_minimum_buffer_upwind_order, Oceananigans' keyword): where the
+# full WENO-5 stencil does not fit (immersed boundaries), WENOVectorInvariant falls back 5 → 3 → ... down to this order.
+# 1 (WENOVectorInvariant's default, used so far): 5 → 3 → first-order upwind (implicit viscosity ~ |u|Δx/2 in every
+# channel a few cells wide). 3 (WENO's own default): 5 → 3 → centred second order (no implicit dissipation at the
+# wall, as NEMO's two-point momentum stencil). Tracers keep 1 (positivity).
+momentum_minimum_order = Int(get(ocean_settings, "momentum_minimum_buffer_upwind_order", 1))
+momentum_minimum_order in (1, 3) ||
+    error("[ocean] momentum_minimum_buffer_upwind_order must be 1 or 3, not $momentum_minimum_order")
+@info "Momentum advection: WENOVectorInvariant(order = 5), near walls down to " *
+      (momentum_minimum_order == 1 ? "first-order upwind" : "third-order WENO, then centred second order")
+
 ocean = nested_ocean_simulation(grid, dataset;
                                 dates = (start_date, end_date),
                                 dir_kw...,
@@ -101,7 +112,8 @@ ocean = nested_ocean_simulation(grid, dataset;
                                 # η at the open sides (GLORYS has none); NumericalEarth (#676) now asks the opposite question
                                 parent_includes_inverse_barometer = !get(config["atmosphere"], "inverse_barometer", false),
                                 free_surface = SplitExplicitFreeSurface(grid; cfl = 0.7, fixed_Δt = Δt),
-                                momentum_advection = WENOVectorInvariant(; order=5, time_discretization),
+                                momentum_advection = WENOVectorInvariant(; order=5, time_discretization,
+                                                                         minimum_buffer_upwind_order = momentum_minimum_order),
                                 tracer_advection = WENO(; order=7, time_discretization, minimum_buffer_upwind_order=1),
                                 closure, bottom_drag_kw...)
 
