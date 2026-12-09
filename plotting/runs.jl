@@ -1,7 +1,8 @@
 # The runs of a plotting script of the regional diagnostics (plotting/ocean_content.jl, plotting/ts_profiles.jl): every
 # config file on the command line, their colours (--colors red,royalblue: Makie's colour names or hex like "#1f77b4", in
 # the order of the config files; otherwise a palette apart from WOA23's colours) and the figure folder (the run's own, or for several runs a folder
-# compare_<experiment>_<experiment>... in the figure folder). The runs are told apart by their experiment names.
+# compare_<experiment>_<experiment>... in figure_dir, also with --output-dir: a comparison belongs to no single run).
+# The runs are told apart by their experiment names.
 
 include("../config.jl")
 include("../validation_config.jl")
@@ -21,8 +22,9 @@ length(configs) ≤ length(run_colors) ||
 figures = length(configs) == 1 ? figure_dir : mkpath(joinpath(paths["figure_dir"], "compare_" * join(experiments, "_")))
 title   = join(experiments, ", ")
 
-# A run's diagnostics folder: for the first run config.jl's run_diagnostics_dir (which follows --output-dir), for the
-# others diagnostics_dir/<experiment>, or output_dir/<experiment> without diagnostics_dir, as config.jl
+# A run's diagnostics folder: for the first run config.jl's run_diagnostics_dir (the --output-dir folder if given, whether
+# or not diagnostics_dir is set), for the others diagnostics_dir/<experiment>, or output_dir/<experiment> without
+# diagnostics_dir, as config.jl
 function run_folder(c)
     c === first(configs) && return run_diagnostics_dir
     base = isempty(get(paths, "diagnostics_dir", "")) ? paths["output_dir"] : paths["diagnostics_dir"]
