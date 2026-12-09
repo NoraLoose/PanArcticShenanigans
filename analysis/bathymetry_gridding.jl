@@ -122,8 +122,11 @@ end
 # Cell-centre longitudes (−180…180) and latitudes of a grid, as (Nx, Ny) matrices
 function bgr_coordinates(grid)
     Nx, Ny = size(grid, 1), size(grid, 2)
-    λ = Array(λnodes(grid, Center(), Center(), Center()))
-    φ = Array(φnodes(grid, Center(), Center(), Center()))
+    # λnode/φnode, not λnodes/φnodes: on an OrthogonalSphericalShellGrid the coordinate arrays carry two more halo
+    # points than the grid's halo, so λnodes(grid, Center(), Center(), Center()) gives cell (i-2, j-2)'s coordinates at
+    # (i, j) (found with this script's registration table, 8 Dec 2026: best shift (-2, -2) on every grid).
+    λ = [λnode(i, j, 1, grid, Center(), Center(), Center()) for i in 1:Nx, j in 1:Ny]
+    φ = [φnode(i, j, 1, grid, Center(), Center(), Center()) for i in 1:Nx, j in 1:Ny]
     if ndims(λ) == 1
         λ, φ = [λ[i] for i in 1:Nx, j in 1:Ny], [φ[j] for i in 1:Nx, j in 1:Ny]
     end
@@ -329,7 +332,7 @@ if !isnothing(bgr_run)
         println(bgr_report, "- No freshly gridded field of the same size and source to compare with.")
     else
         println(bgr_report, @sprintf("- Cell centres, run file against the grid built now: largest distance %.3f km.", bgr_run.coordinate_km))
-        println(bgr_report, @sprintf("- Sea floor, run file against gridding now: largest |difference| %.2f m; %d cells differ by more than 1 cm.",
+        println(bgr_report, @sprintf("- Sea floor, run file against gridding now: largest |difference| %.2f m; %d cells differ by more than 1 cm (the run file holds the immersed boundary's bottom: partial cells adjusted, the sea floor cut at the grid's depth).",
                                      bgr_run.depth_difference, bgr_run.cells_differing))
     end
     println(bgr_report, @sprintf("- Registration against native %s: mismatch %.3f at (0, 0); best shift (%d, %d), mismatch %.3f; features sit %+.0f km east, %+.0f km north.",

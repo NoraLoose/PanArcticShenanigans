@@ -134,8 +134,12 @@ end
 bg_grid = on_architecture(CPU(), FieldTimeSeries(ocean_output_file, "η"; backend = OnDisk()).grid)
 bg_Nx, bg_Ny = size(bg_grid, 1), size(bg_grid, 2)
 bg_underlying = bg_grid.underlying_grid
-bg_λ = Array(λnodes(bg_underlying, Center(), Center(), Center()))
-bg_φ = Array(φnodes(bg_underlying, Center(), Center(), Center()))
+# Cell centres by λnode/φnode, not λnodes/φnodes: on an OrthogonalSphericalShellGrid the coordinate arrays carry
+# two more halo points than the grid's halo, so λnodes(grid, Center(), Center(), Center()) returns cell (i-2, j-2)'s
+# coordinates at (i, j) (Oceananigans, found 8 Dec 2026 with bathymetry_gridding.jl). λnode(i, j, k, ...) indexes
+# the arrays correctly, as the model, the regridding and transports.jl's section_faces do.
+bg_λ = [λnode(i, j, 1, bg_underlying, Center(), Center(), Center()) for i in 1:size(bg_underlying, 1), j in 1:size(bg_underlying, 2)]
+bg_φ = [φnode(i, j, 1, bg_underlying, Center(), Center(), Center()) for i in 1:size(bg_underlying, 1), j in 1:size(bg_underlying, 2)]
 if ndims(bg_λ) == 1   # a latitude-longitude grid
     bg_λ, bg_φ = [bg_λ[i] for i in 1:bg_Nx, j in 1:bg_Ny], [bg_φ[j] for i in 1:bg_Nx, j in 1:bg_Ny]
 end

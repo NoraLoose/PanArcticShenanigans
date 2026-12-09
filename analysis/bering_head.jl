@@ -54,8 +54,12 @@ isempty(bh_missing) || error("$(length(bh_missing)) GLORYS free-surface files mi
 # The model's cells in each box: wet, with their areas
 bh_Nx, bh_Ny, _ = size(bh_grid)
 bh_underlying = bh_grid.underlying_grid
-bh_λ = Array(λnodes(bh_underlying, Center(), Center(), Center()))
-bh_φ = Array(φnodes(bh_underlying, Center(), Center(), Center()))
+# Cell centres by λnode/φnode, not λnodes/φnodes: on an OrthogonalSphericalShellGrid the coordinate arrays carry
+# two more halo points than the grid's halo, so λnodes(grid, Center(), Center(), Center()) returns cell (i-2, j-2)'s
+# coordinates at (i, j) (Oceananigans, found 8 Dec 2026 with bathymetry_gridding.jl). λnode(i, j, k, ...) indexes
+# the arrays correctly, as the model, the regridding and transports.jl's section_faces do.
+bh_λ = [λnode(i, j, 1, bh_underlying, Center(), Center(), Center()) for i in 1:size(bh_underlying, 1), j in 1:size(bh_underlying, 2)]
+bh_φ = [φnode(i, j, 1, bh_underlying, Center(), Center(), Center()) for i in 1:size(bh_underlying, 1), j in 1:size(bh_underlying, 2)]
 if ndims(bh_λ) == 1
     bh_λ, bh_φ = [bh_λ[i] for i in 1:bh_Nx, j in 1:bh_Ny], [bh_φ[j] for i in 1:bh_Nx, j in 1:bh_Ny]
 end

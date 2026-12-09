@@ -71,8 +71,12 @@ isempty(circ_missing) || error("$(length(circ_missing)) GLORYS u/v files missing
 #####
 
 circ_underlying = circ_grid.underlying_grid
-circ_λ = Array(λnodes(circ_underlying, Center(), Center(), Center()))
-circ_φ = Array(φnodes(circ_underlying, Center(), Center(), Center()))
+# Cell centres by λnode/φnode, not λnodes/φnodes: on an OrthogonalSphericalShellGrid the coordinate arrays carry
+# two more halo points than the grid's halo, so λnodes(grid, Center(), Center(), Center()) returns cell (i-2, j-2)'s
+# coordinates at (i, j) (Oceananigans, found 8 Dec 2026 with bathymetry_gridding.jl). λnode(i, j, k, ...) indexes
+# the arrays correctly, as the model, the regridding and transports.jl's section_faces do.
+circ_λ = [λnode(i, j, 1, circ_underlying, Center(), Center(), Center()) for i in 1:size(circ_underlying, 1), j in 1:size(circ_underlying, 2)]
+circ_φ = [φnode(i, j, 1, circ_underlying, Center(), Center(), Center()) for i in 1:size(circ_underlying, 1), j in 1:size(circ_underlying, 2)]
 if ndims(circ_λ) == 1
     circ_λ, circ_φ = [circ_λ[i] for i in 1:circ_Nx, j in 1:circ_Ny], [circ_φ[j] for i in 1:circ_Nx, j in 1:circ_Ny]
 end
