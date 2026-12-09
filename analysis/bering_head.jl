@@ -20,6 +20,7 @@ include("../config.jl")
 include("../validation_config.jl")   # command_line_option, data_dir
 include("../domain.jl")              # φ_south
 include("../validation/glorys.jl")   # read_glorys, glorys_domain_region
+using Oceananigans.Grids: λnode, φnode   # not exported by Oceananigans
 
 using Oceananigans
 using Oceananigans.OutputReaders: OnDisk

@@ -35,6 +35,7 @@ include("../validation/glorys.jl")   # read_glorys, glorys_domain_region, glorys
 using Oceananigans
 using Oceananigans.OutputReaders: OnDisk
 using Oceananigans.Grids: rnodes
+using Oceananigans.Grids: λnode, φnode   # not exported by Oceananigans
 using Oceananigans.Operators: Azᶜᶜᶜ
 using CairoMakie, Dates, JLD2, Printf
 

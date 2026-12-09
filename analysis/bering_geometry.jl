@@ -35,6 +35,7 @@ using Oceananigans
 using Oceananigans.OutputReaders: OnDisk
 using Oceananigans.Operators: Azᶜᶜᶜ, Axᶠᶜᶜ, Ayᶜᶠᶜ, Δyᶠᶜᶜ, Δxᶜᶠᶜ, Δzᶠᶜᶜ, Δzᶜᶠᶜ
 using Oceananigans.Grids: inactive_node
+using Oceananigans.Grids: λnode, φnode   # not exported by Oceananigans
 using CairoMakie, Printf
 
 # Sections (lon, lat waypoints; ends meant to be on land)

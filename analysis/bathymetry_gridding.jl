@@ -46,6 +46,7 @@ using Oceananigans.Architectures: on_architecture
 using Oceananigans.OutputReaders: OnDisk
 using Oceananigans.Operators: Δyᶠᶜᶜ, Δxᶜᶠᶜ, Δzᶠᶜᶜ, Δzᶜᶠᶜ
 using Oceananigans.Grids: inactive_node
+using Oceananigans.Grids: λnode, φnode   # not exported by Oceananigans
 using CairoMakie, Printf
 
 #####
