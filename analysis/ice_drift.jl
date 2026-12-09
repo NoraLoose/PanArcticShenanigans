@@ -14,6 +14,7 @@
 
 include("../config.jl")
 include("../validation_config.jl")   # command_line_option
+include("../domain.jl")              # φ_south: GLORYS's domain-wide files (validation/glorys.jl)
 include("../validation/glorys.jl")   # read_glorys, glorys_domain_region, glorys_dir
 
 using CairoMakie, Dates, JLD2, Printf
