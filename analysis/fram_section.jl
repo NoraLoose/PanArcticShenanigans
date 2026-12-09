@@ -2,7 +2,12 @@
 # salinity and the velocity across the section, model against GLORYS, and where the freshwater transport differs.
 #
 #   julia --project=. analysis/fram_section.jl config.toml [--from yyyy-mm-dd] [--to yyyy-mm-dd] [--every 2]
-#                     [--depth 800] [--output-dir run folder]
+#                     [--depth 800] [--output-dir run folder] [--day0]
+#
+# --day0: the model's initial state (the output's snapshot at t = 0, before any time step) against GLORYS's daily
+# mean of the start date, which the initial state is built from. Any difference there is in the initialization
+# (interpolation of GLORYS onto the model grid and levels, inpainting near coasts), not the model's dynamics.
+# Files fram_section_day0_<start date>.md / .png.
 #
 # Both on their own grids, through the faces that the transports use (transports.jl section_faces; GLORYS on its 1/12°
 # grid with validation/glorys.jl, as its gateway transports): on each open face, the velocity across the section
@@ -43,6 +48,8 @@ frs_depth = parse(Float64, command_line_option("depth", "800"))
 frs_from  = Date(command_line_option("from", string(Date(config["time"]["start_date"]))))
 frs_to    = Date(command_line_option("to", string(Date(DateTime(config["time"]["end_date"]) - Millisecond(1)))))
 frs_Sᵣ    = reference_values(config).reference_salinity
+frs_day0  = "--day0" in Base.ARGS
+frs_day0 && (frs_from = frs_to = Date(config["time"]["start_date"]))
 
 #####
 ##### The section's faces, ordered from Svalbard to Greenland, and what goes through each
@@ -136,7 +143,15 @@ frs_times = frs_saved["u"].times
 frs_start = DateTime(config["time"]["start_date"])
 frs_window = Millisecond(round(Int, config["output"]["average_hours"] * 3600_000))
 frs_date(n) = Date(frs_start + Millisecond(round(Int, 1000 * frs_times[n])) - frs_window)
-frs_chosen = [n for n in findall(>(0), frs_times) if frs_from ≤ frs_date(n) ≤ frs_to][1:frs_every:end]
+if frs_day0
+    frs_initial = findfirst(==(0), frs_times)
+    isnothing(frs_initial) && error("--day0: $ocean_output_file has no snapshot at t = 0 (times start at $(first(frs_times)) s)")
+    maximum(abs, interior(frs_saved["S"][frs_initial])) > 0 ||
+        error("--day0: the t = 0 snapshot of S in $ocean_output_file is all zeros (an averaged output's empty first record)")
+    frs_chosen = [frs_initial]
+else
+    frs_chosen = [n for n in findall(>(0), frs_times) if frs_from ≤ frs_date(n) ≤ frs_to][1:frs_every:end]
+end
 isempty(frs_chosen) && error("No daily average of $experiment between $frs_from and $frs_to")
 
 frs_model_faces, frs_model_lon = frs_faces(frs_grid)
@@ -151,7 +166,7 @@ for (frs_k, n) in enumerate(frs_chosen)
     fill_halo_regions!((frs_u, frs_v, frs_T, frs_S))
     update_zstar_scaling!(frs_grid, frs_saved["η"][n])
     frs_accumulate!(frs_model_sums, frs_grid, frs_model_faces, frs_u, frs_v, frs_T, frs_S)
-    push!(frs_model_dates, frs_date(n))
+    push!(frs_model_dates, frs_day0 ? frs_from : frs_date(n))
     frs_k % 10 == 0 && @info @sprintf("Model: %d / %d days (%s)", frs_k, length(frs_chosen), frs_date(n))
 end
 frs_model = frs_means(frs_model_sums, length(frs_model_dates))
@@ -160,7 +175,8 @@ frs_model = frs_means(frs_model_sums, length(frs_model_dates))
 ##### GLORYS, on the same days that have its gateway transports
 #####
 
-frs_glorys_dates = filter(date -> isfile(joinpath(glorys_transport_dir(config), "$date.jld2")), frs_model_dates)
+frs_glorys_dates = frs_day0 ? [frs_from] :
+                   filter(date -> isfile(joinpath(glorys_transport_dir(config), "$date.jld2")), frs_model_dates)
 isempty(frs_glorys_dates) && error("No GLORYS gateway transports for these days: analysis/validation_diagnostics.jl GLORYS --run $config_file")
 frs_glorys_grid, frs_region, frs_levels = glorys_section_grid(frs_lons, frs_lats, first(frs_glorys_dates))
 frs_glorys_faces, frs_glorys_lon = frs_faces(frs_glorys_grid)
@@ -189,9 +205,11 @@ function frs_part(means, lon, band, layer)
     return (; V, F, f = V != 0 ? F / V : NaN)
 end
 
-frs_name = "fram_section_$(frs_from)_$(frs_to)"
+frs_name = frs_day0 ? "fram_section_day0_$(frs_from)" : "fram_section_$(frs_from)_$(frs_to)"
 frs_report = IOBuffer()
 println(frs_report, "# Fram Strait section (78°50′N): $experiment against GLORYS\n")
+frs_day0 && println(frs_report, "**Day 0:** the model's initial state (t = 0 snapshot) against GLORYS's daily mean of $frs_from, ",
+                    "which it is built from. Differences here come from the initialization, not the model's dynamics.\n")
 println(frs_report, "Means over $(length(frs_model_dates)) model days and $(length(frs_glorys_dates)) GLORYS days, $frs_from to $frs_to ",
         "(every $frs_every days). Positive into the Arctic (northward). V volume (Sv), F freshwater relative to $frs_Sᵣ ",
         "(mSv), f = F/V. ΔF = ΔV f_G + V_G Δf + ΔV Δf: more or less water, fresher or saltier water, both.\n")
