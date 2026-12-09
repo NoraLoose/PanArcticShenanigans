@@ -103,8 +103,11 @@ chi_times = chi_saved["u"].times
 chi_Nx, chi_Ny = size(chi_grid, 1), size(chi_grid, 2)
 
 chi_underlying = chi_grid.underlying_grid
-chi_λ = Array(λnodes(chi_underlying, Center(), Center(), Center()))
-chi_φ = Array(φnodes(chi_underlying, Center(), Center(), Center()))
+# Cell centres by λnode/φnode, not λnodes/φnodes: on an OrthogonalSphericalShellGrid λnodes(grid, C, C, C)[i, j] is
+# cell (i-2, j-2) (coordinate arrays with halo H+2, sliced with H; found 8 Dec 2026, patch 230).
+using Oceananigans.Grids: λnode, φnode   # not exported by Oceananigans
+chi_λ = [λnode(i, j, 1, chi_underlying, Center(), Center(), Center()) for i in 1:size(chi_underlying, 1), j in 1:size(chi_underlying, 2)]
+chi_φ = [φnode(i, j, 1, chi_underlying, Center(), Center(), Center()) for i in 1:size(chi_underlying, 1), j in 1:size(chi_underlying, 2)]
 if ndims(chi_λ) == 1   # a latitude-longitude grid
     chi_λ, chi_φ = [chi_λ[i] for i in 1:chi_Nx, j in 1:chi_Ny], [chi_φ[j] for i in 1:chi_Nx, j in 1:chi_Ny]
 end

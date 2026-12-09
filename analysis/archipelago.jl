@@ -110,8 +110,11 @@ caa_times = caa_saved["u"].times
 caa_Nx, caa_Ny = size(caa_grid, 1), size(caa_grid, 2)
 
 caa_underlying = caa_grid.underlying_grid
-caa_λ = Array(λnodes(caa_underlying, Center(), Center(), Center()))
-caa_φ = Array(φnodes(caa_underlying, Center(), Center(), Center()))
+# Cell centres by λnode/φnode, not λnodes/φnodes: on an OrthogonalSphericalShellGrid λnodes(grid, C, C, C)[i, j] is
+# cell (i-2, j-2) (coordinate arrays with halo H+2, sliced with H; found 8 Dec 2026, patch 230).
+using Oceananigans.Grids: λnode, φnode   # not exported by Oceananigans
+caa_λ = [λnode(i, j, 1, caa_underlying, Center(), Center(), Center()) for i in 1:size(caa_underlying, 1), j in 1:size(caa_underlying, 2)]
+caa_φ = [φnode(i, j, 1, caa_underlying, Center(), Center(), Center()) for i in 1:size(caa_underlying, 1), j in 1:size(caa_underlying, 2)]
 if ndims(caa_λ) == 1   # a latitude-longitude grid: one longitude per i, one latitude per j
     caa_λ, caa_φ = [caa_λ[i] for i in 1:caa_Nx, j in 1:caa_Ny], [caa_φ[j] for i in 1:caa_Nx, j in 1:caa_Ny]
 end

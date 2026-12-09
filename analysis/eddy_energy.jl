@@ -73,8 +73,11 @@ eke_months = sort(unique(firstdayofmonth.(last.(eke_days))))
 #####
 
 eke_underlying = eke_grid.underlying_grid
-eke_λ = Array(λnodes(eke_underlying, Center(), Center(), Center()))
-eke_φ = Array(φnodes(eke_underlying, Center(), Center(), Center()))
+# Cell centres by λnode/φnode, not λnodes/φnodes: on an OrthogonalSphericalShellGrid λnodes(grid, C, C, C)[i, j] is
+# cell (i-2, j-2) (coordinate arrays with halo H+2, sliced with H; found 8 Dec 2026, patch 230).
+using Oceananigans.Grids: λnode, φnode   # not exported by Oceananigans
+eke_λ = [λnode(i, j, 1, eke_underlying, Center(), Center(), Center()) for i in 1:size(eke_underlying, 1), j in 1:size(eke_underlying, 2)]
+eke_φ = [φnode(i, j, 1, eke_underlying, Center(), Center(), Center()) for i in 1:size(eke_underlying, 1), j in 1:size(eke_underlying, 2)]
 if ndims(eke_λ) == 1
     eke_λ, eke_φ = [eke_λ[i] for i in 1:eke_Nx, j in 1:eke_Ny], [eke_φ[j] for i in 1:eke_Nx, j in 1:eke_Ny]
 end
@@ -214,7 +217,7 @@ eke_snapshot_index = findfirst(x -> x[2] == eke_snapshot, eke_days)
 isnothing(eke_snapshot_index) && error("--snapshot $eke_snapshot is not a day between $eke_from and $eke_to")
 eke_vorticity = let n = first(eke_days[eke_snapshot_index])
     u, v = eke_saved["u"][n], eke_saved["v"][n]
-    φᶠᶠ = Array(φnodes(eke_underlying, Face(), Face(), Center()))
+    φᶠᶠ = [φnode(i, j, 1, eke_underlying, Face(), Face(), Center()) for i in 1:size(eke_underlying, 1)+1, j in 1:size(eke_underlying, 2)+1]
     φᶠᶠ = ndims(φᶠᶠ) == 1 ? [φᶠᶠ[j] for i in 1:eke_Nx+1, j in eachindex(φᶠᶠ)] : φᶠᶠ
     Dict(depth => begin
              k = eke_level(depth)
