@@ -82,6 +82,12 @@ net_inflow = net_inflow_setting(bc)
 net_inflow_depth_exponent = get(bc, "net_inflow_depth_exponent", 0)
 @info "Open boundaries: net inflow $(net_inflow isa Ref ? "follows GLORYS's volume" : something(net_inflow, "free (Flather only)")) (m³/s), pin ∝ H^$net_inflow_depth_exponent"
 
+# Quadratic bottom drag ([ocean] bottom_drag_coefficient): NumericalEarth's default (0.003) unless set; NEMO's default,
+# and GLORYS12's as far as we know, is 1e-3
+bottom_drag_kw = haskey(ocean_settings, "bottom_drag_coefficient") ?
+    (; bottom_drag_coefficient = Float64(ocean_settings["bottom_drag_coefficient"])) : (;)
+@info "Bottom drag coefficient: $(get(bottom_drag_kw, :bottom_drag_coefficient, "NumericalEarth's default (0.003)"))"
+
 ocean = nested_ocean_simulation(grid, dataset;
                                 dates = (start_date, end_date),
                                 dir_kw...,
@@ -97,7 +103,7 @@ ocean = nested_ocean_simulation(grid, dataset;
                                 free_surface = SplitExplicitFreeSurface(grid; cfl = 0.7, fixed_Δt = Δt),
                                 momentum_advection = WENOVectorInvariant(; order=5, time_discretization),
                                 tracer_advection = WENO(; order=7, time_discretization, minimum_buffer_upwind_order=1),
-                                closure)
+                                closure, bottom_drag_kw...)
 
 child = ocean.model.child   # the regional ocean model; ocean.model also holds the GLORYS parent
 
