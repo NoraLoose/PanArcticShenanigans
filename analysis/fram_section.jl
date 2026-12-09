@@ -6,7 +6,9 @@
 #
 # Both on their own grids, through the faces that the transports use (transports.jl section_faces; GLORYS on its 1/12°
 # grid with validation/glorys.jl, as its gateway transports): on each open face, the velocity across the section
-# (positive into the Arctic, northward), T and S interpolated to the face as in section_transports, and the face area.
+# (positive into the Arctic, for the fluxes), T and S interpolated to the face as in section_transports, the face area,
+# and for the figure the northward velocity (frs_north: both grid components turned to east and north; the velocity
+# through the faces alternates along the staircase where the grid is turned against the section).
 # Means over the days from --from to --to (every --every days); GLORYS on those of the same days that have its gateway
 # transports (analysis/validation_diagnostics.jl GLORYS --run).
 #
@@ -27,7 +29,7 @@ using Oceananigans.OutputReaders: OnDisk
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: update_zstar_scaling!
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Operators: Axᶠᶜᶜ, Ayᶜᶠᶜ, Δzᶠᶜᶜ, Δzᶜᶠᶜ, ℑxᶠᵃᵃ, ℑyᵃᶠᵃ
-using Oceananigans.Grids: λnode   # not exported by Oceananigans
+using Oceananigans.Grids: λnode, φnode   # not exported by Oceananigans
 using CairoMakie, Dates, Printf
 
 const frs_section = "fram_strait"
@@ -58,17 +60,40 @@ function frs_faces(grid)
     return faces, [longitude(f) for f in faces]
 end
 
-# Running sums over the days, per face and level: across-section velocity, T, S, depth of the cell centre, and the
-# volume and freshwater fluxes
+# Running sums over the days, per face and level: velocity through the face (for the fluxes), northward velocity (for
+# the figure), T, S, depth of the cell centre, and the volume and freshwater fluxes
 function frs_sums(nfaces, Nz)
     z() = zeros(nfaces, Nz)
-    return (; v = z(), T = z(), S = z(), depth = z(), V = z(), F = z(), n = z(), width = zeros(nfaces))
+    return (; v = z(), north = z(), T = z(), S = z(), depth = z(), V = z(), F = z(), n = z(), width = zeros(nfaces))
+end
+
+# Angle θ of the grid's x direction, anticlockwise from east, at a face: from the line between the two cell centres the
+# face separates (x direction for a u face, y direction, θ + 90°, for a v face). Zero on a latitude–longitude grid.
+function frs_angle(grid, i, j, kind)
+    c = (Center(), Center(), Center())
+    i₁, j₁ = kind == :u ? (i - 1, j) : (i, j - 1)
+    λ₁, φ₁ = λnode(i₁, j₁, 1, grid, c...), φnode(i₁, j₁, 1, grid, c...)
+    λ₂, φ₂ = λnode(i, j, 1, grid, c...), φnode(i, j, 1, grid, c...)
+    dλ = mod(λ₂ - λ₁ + 180, 360) - 180
+    direction = atan(φ₂ - φ₁, dλ * cosd((φ₁ + φ₂) / 2))
+    return kind == :u ? direction : direction - π / 2
+end
+
+# Northward velocity at face (i, j, k): the velocity through the face and the other component averaged from the four
+# nearest faces of the other kind, turned from the grid's directions to east and north. This, not the velocity through
+# the face, is the flow across Fram's section (along a latitude): on a grid turned against the section, the section is a
+# staircase of u and v faces, and the velocity through them alternates between the two grid components.
+@inline function frs_north(i, j, k, kind, θ, u, v)
+    uᵍ = kind == :u ? u[i, j, k] : (u[i, j - 1, k] + u[i + 1, j - 1, k] + u[i, j, k] + u[i + 1, j, k]) / 4
+    vᵍ = kind == :v ? v[i, j, k] : (v[i - 1, j, k] + v[i, j, k] + v[i - 1, j + 1, k] + v[i, j + 1, k]) / 4
+    return uᵍ * sin(θ) + vᵍ * cos(θ)
 end
 
 function frs_accumulate!(sums, grid, faces, u, v, T, S)
     Nz = size(grid, 3)
     for (m, (i, j, kind, s)) in enumerate(faces)
         loc = kind == :u ? (Face(), Center(), Center()) : (Center(), Face(), Center())
+        θ = frs_angle(grid, i, j, kind)
         depth = 0.0
         for k in Nz:-1:1   # from the surface down, for the depth of each cell centre
             open_face(i, j, k, grid, loc...) || continue
@@ -78,6 +103,7 @@ function frs_accumulate!(sums, grid, faces, u, v, T, S)
             Tf = kind == :u ? ℑxᶠᵃᵃ(i, j, k, grid, T) : ℑyᵃᶠᵃ(i, j, k, grid, T)
             Sf = kind == :u ? ℑxᶠᵃᵃ(i, j, k, grid, S) : ℑyᵃᶠᵃ(i, j, k, grid, S)
             sums.v[m, k] += vn; sums.T[m, k] += Tf; sums.S[m, k] += Sf
+            sums.north[m, k] += frs_north(i, j, k, kind, θ, u, v)
             sums.depth[m, k] += depth + Δz / 2
             sums.V[m, k] += vn * A
             sums.F[m, k] += vn * A * (1 - Sf / frs_Sᵣ)
@@ -96,7 +122,7 @@ frs_width(grid, i, j, kind) = kind == :u ? Axᶠᶜᶜ(i, j, size(grid, 3), grid
 # Means over the days: NaN where a cell was never open; fluxes summed per day and averaged (Sv)
 function frs_means(sums, ndays)
     mean(a) = [sums.n[m, k] > 0 ? a[m, k] / sums.n[m, k] : NaN for m in axes(a, 1), k in axes(a, 2)]
-    return (; v = mean(sums.v), T = mean(sums.T), S = mean(sums.S), depth = mean(sums.depth),
+    return (; v = mean(sums.v), north = mean(sums.north), T = mean(sums.T), S = mean(sums.S), depth = mean(sums.depth),
               V = sums.V ./ ndays .* 1e-6, F = sums.F ./ ndays .* 1e-6, width = sums.width)
 end
 
@@ -122,7 +148,7 @@ for (frs_k, n) in enumerate(frs_chosen)
     for (field, name) in ((frs_u, "u"), (frs_v, "v"), (frs_T, "T"), (frs_S, "S"))
         interior(field) .= interior(frs_saved[name][n])
     end
-    fill_halo_regions!((frs_T, frs_S))
+    fill_halo_regions!((frs_u, frs_v, frs_T, frs_S))
     update_zstar_scaling!(frs_grid, frs_saved["η"][n])
     frs_accumulate!(frs_model_sums, frs_grid, frs_model_faces, frs_u, frs_v, frs_T, frs_S)
     push!(frs_model_dates, frs_date(n))
@@ -208,7 +234,7 @@ frs_figure = Figure(size = (1500, 1100))
 Label(frs_figure[0, 1:2], "Fram Strait, 78°50′N, $frs_from to $frs_to: model (left) and GLORYS (right); x from Svalbard (east) to Greenland (west)";
       fontsize = 16)
 frs_specs = [(:S, "salinity", :haline, (33.0, 35.2)), (:T, "temperature (°C)", :thermal, (-1.8, 6.0)),
-             (:v, "velocity into the Arctic (m/s)", :balance, (-0.25, 0.25))]
+             (:north, "northward velocity (m/s)", :balance, (-0.25, 0.25))]
 for (r, (name, label, cmap, crange)) in enumerate(frs_specs)
     for (c, (source, means, lon)) in enumerate((("model", frs_model, frs_model_lon), ("GLORYS", frs_glorys, frs_glorys_lon)))
         x, z, values = frs_matrix(means, getproperty(means, name))
