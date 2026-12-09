@@ -164,17 +164,21 @@ function abg_glorys_η(zos, grid, i, j)
     φ = φnode(i, j, 1, grid, Center(), Center(), Center())
     return zos.data[argmin(abs.(zos.lon .- λ)), argmin(abs.(zos.lat .- φ))]
 end
-for (name, lons, lats) in abg_sections
-    grid, region, levels = glorys_section_grid(lons, lats, first(abg_glorys_dates))
-    faces = abg_faces(grid, lons, lats)
-    # GLORYS's η (zos) at the cell centres either side of each face: the nearest zos point
-    for date in abg_glorys_dates
+# Each section's GLORYS grid and faces once; then day by day, GLORYS's η (zos) read once from its domain-wide file (one
+# file per day for all sections, not one small box per section and day) and taken at the nearest point
+abg_glorys_sections = Dict(name => begin
+                               grid, region, levels = glorys_section_grid(lons, lats, first(abg_glorys_dates))
+                               (; grid, region, levels, faces = abg_faces(grid, lons, lats))
+                           end for (name, lons, lats) in abg_sections)
+for (abg_k, date) in enumerate(abg_glorys_dates)
+    zos = read_glorys(:free_surface, GLORYSDaily(), glorys_domain_region(); date = DateTime(date))
+    for (name, _, _) in abg_sections
+        (; grid, region, levels, faces) = abg_glorys_sections[name]
         u, v, _, _ = glorys_section_fields(grid, region, levels, date)
-        zos = read_glorys(:free_surface, GLORYSDaily(), region; date = DateTime(date))
         abg_record!(abg_glorys[name], abg_transports(grid, faces, u, v),
                     abg_head((i, j) -> abg_glorys_η(zos, grid, i, j), faces))
     end
-    @info "GLORYS: $name done ($(length(abg_glorys_dates)) days)"
+    abg_k % 5 == 0 && @info @sprintf("GLORYS: %d / %d days (%s)", abg_k, length(abg_glorys_dates), date)
 end
 
 #####
