@@ -27,6 +27,7 @@
 
 include("../config.jl")
 include("../validation_config.jl")   # command_line_option, data_dir
+include("../domain.jl")              # φ_south (for glorys_domain_region)
 include("../transports.jl")          # unit_vector, dot3, section_faces
 include("../validation/glorys.jl")   # read_glorys
 
