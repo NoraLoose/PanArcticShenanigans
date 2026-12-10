@@ -7,6 +7,7 @@
 using NumericalEarth, Dates
 using CopernicusMarine   # enables the GLORYS download extension
 using NumericalEarth.DataWrangling: BoundingBox, Metadatum, NCDatasets, Downloads, default_download_directory
+using NumericalEarth.DataWrangling: inpaint_mask!, NearestNeighborInpainting
 using NumericalEarth.DataWrangling.GLORYS: GLORYSDaily, GLORYSMonthly, GLORYSStatic, GLORYS_dataset_variable_names
 using .NCDatasets: Dataset, dimnames
 using Printf
@@ -143,10 +144,13 @@ end
 #
 # GLORYS has no data (NaN) on land and below its sea floor. The section's grid (PartialCellBottom of deptho) can still
 # count some of those cells as water, mostly next to the sea floor and on steep slopes, so their faces are "open". Such
-# a face is closed here, as in GLORYS itself: its velocity is 0 unless both cells have data. T and S of the cells
-# without data are filled from the nearest water (glorys_fill_land!), never set to 0: with S = 0, a face between such a
-# cell and a real one had S ≈ 17 and, with half the neighbour's velocity, carried spurious fresh water (Fram Strait on
-# 1 Sep 2004: 162 faces below 50 m, +27 mSv; T = 0 hid it in the heat transports, relative to 0 °C).
+# a face is closed here, as in GLORYS itself: its velocity is 0 unless both cells have data. (NumericalEarth inpaints
+# velocities too, for initial and boundary conditions; here that would carry water through GLORYS's sea floor.)
+# T and S of the cells without data are inpainted as NumericalEarth does for GLORYS initial and boundary conditions
+# (inpaint_mask!, NearestNeighborInpainting(Inf): same-depth neighbours first, then downward), never set to 0: with
+# S = 0, a face between such a cell and a real one had S ≈ 17 and, with half the neighbour's velocity, carried spurious
+# fresh water (Fram Strait on 1 Sep 2004: 162 faces below 50 m, +27 mSv; T = 0 hid it in the heat transports). Since
+# such faces are now closed, the filled values do not enter the transports; they only keep T and S finite.
 function glorys_section_fields(grid, region, levels, date)
     level_data(name) = glorys_level_data(name, region, levels, date)
     uᶜ, vᶜ = level_data(:u_velocity), level_data(:v_velocity)
@@ -158,37 +162,19 @@ function glorys_section_fields(grid, region, levels, date)
     uᶠ = zeros(Nλ + 1, Nφ, Nz); uᶠ[2:Nλ, :, :] .= face_mean.(uᶜ[1:end-1, :, :], uᶜ[2:end, :, :])
     vᶠ = zeros(Nλ, Nφ + 1, Nz); vᶠ[:, 2:Nφ, :] .= face_mean.(vᶜ[:, 1:end-1, :], vᶜ[:, 2:end, :])
     set!(u, uᶠ); set!(v, vᶠ)
-    set!(T, glorys_fill_land!(level_data(:temperature))); set!(S, glorys_fill_land!(level_data(:salinity)))
+    glorys_inpainted!(T, level_data(:temperature)); glorys_inpainted!(S, level_data(:salinity))
     foreach(fill_halo_regions!, (u, v, T, S))
     return u, v, T, S
 end
 
-# Fill the cells without data (NaN) of a tracer on GLORYS's levels (bottom first) from the nearest water: first each
-# column's deepest value downward, then, level by level, from the mean of wet neighbours (`passes` cells sideways). What
-# is still NaN after that (far from any water) is set to 0; it is never next to an open face.
-function glorys_fill_land!(a; passes = 10)
-    Nλ, Nφ, Nz = size(a)
-    for j in 1:Nφ, i in 1:Nλ
-        deepest = findfirst(isfinite, view(a, i, j, :))   # bottom first: the deepest level with data
-        isnothing(deepest) && continue
-        a[i, j, 1:deepest-1] .= a[i, j, deepest]
-    end
-    for _ in 1:passes
-        filled = copy(a)
-        for k in 1:Nz, j in 1:Nφ, i in 1:Nλ
-            isfinite(a[i, j, k]) && continue
-            total, count = 0.0, 0
-            for (di, dj) in ((-1, 0), (1, 0), (0, -1), (0, 1))
-                i′, j′ = i + di, j + dj
-                (1 ≤ i′ ≤ Nλ && 1 ≤ j′ ≤ Nφ && isfinite(a[i′, j′, k])) || continue
-                total += a[i′, j′, k]; count += 1
-            end
-            count > 0 && (filled[i, j, k] = total / count)
-        end
-        a .= filled
-        all(isfinite, a) && break
-    end
-    return replace!(a, NaN => 0.0)
+# A tracer on GLORYS's levels into `field`, with the cells without data (NaN) inpainted by NumericalEarth's own
+# routine, the one it applies to GLORYS initial and boundary conditions
+function glorys_inpainted!(field, data)
+    set!(field, data)
+    mask = Field{Center, Center, Center}(field.grid, Bool)
+    set!(mask, Array{Bool}(isnan.(data)))
+    inpaint_mask!(field, mask; inpainting = NearestNeighborInpainting(Inf))
+    return field
 end
 
 """
