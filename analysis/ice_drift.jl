@@ -182,6 +182,17 @@ if icd_model
     end
     icd_model_vx = ifelse.(icd_pix.count .> 0, icd_pix.vx ./ max.(icd_pix.count, 1), NaN)
     icd_model_vy = ifelse.(icd_pix.count .> 0, icd_pix.vy ./ max.(icd_pix.count, 1), NaN)
+    # Pixels that no model cell fell into (the grid's spacing varies, so some ~9 km pixels get none): the mean of the
+    # filled pixels among their 8 neighbours, if at least 3 are filled (fills the speckle, not coastlines or ice edges)
+    icd_holes = [(a, b) for a in 2:icd_n-1, b in 2:icd_n-1 if icd_pix.count[a, b] == 0]
+    icd_fill_x, icd_fill_y = copy(icd_model_vx), copy(icd_model_vy)
+    for (a, b) in icd_holes
+        around = [(a + da, b + db) for da in -1:1, db in -1:1 if (da, db) != (0, 0) && icd_pix.count[a + da, b + db] > 0]
+        length(around) ≥ 3 || continue
+        icd_fill_x[a, b] = sum(icd_model_vx[p...] for p in around) / length(around)
+        icd_fill_y[a, b] = sum(icd_model_vy[p...] for p in around) / length(around)
+    end
+    icd_model_vx, icd_model_vy = icd_fill_x, icd_fill_y
     icd_model_speed = @. 100 * hypot(icd_model_vx, icd_model_vy)
 end
 
