@@ -1,0 +1,77 @@
+# Ice strength twin (251): the reference hindcast (250: 7.5 km nz50, albedo fix, inverse barometer, Cd = 1e-3) over
+# Sep–Dec 2004 (122 days) with P* = 40 000 N/m² instead of 20 000 (ORCA-LIM). A sensitivity test beyond any standard
+# value (CICE 27 500, NEMO reference 10 000), as the Cd = 5e-4 twin was for bottom drag: if compact ice is too weak (EVP
+# not reaching the plastic state, thin ice), stronger ice should slow the pack, take wind stress off the ocean where the
+# ice is compact (Beaufort Gyre, against the Archipelago and Greenland), and leave the marginal ice zone alone.
+# Control: the reference hindcast's first 122 days (same settings otherwise). Not for main.
+#
+# ~10 h on one A100. Run in a fresh Julia (its own GPU):
+#   empty!(Base.ARGS); push!(Base.ARGS, "config_sep2004_122d_7p5km_nz50_albedo_ib_cd1e-3_pstar4e4.toml")
+#   @eval module TwinPstar4e4; include("panarctic.jl"); end
+architecture = "GPU"   # "GPU" or "CPU"
+experiment   = "sep2004_122d_7p5km_nz50_albedo_ib_cd1e-3_pstar4e4"  # name of the run: output and figures go to output_dir/<experiment> and figure_dir/<experiment>
+
+[grid]
+spacing_km = 7.5    # largest horizontal grid spacing [km] (at the pole; ~15% finer near the Atlantic edge)
+Nz         = 50     # vertical levels
+depth      = 5000   # maximum depth (m)
+bathymetry       = "GEBCO2026"   # "GEBCO2026" (15″, with IBCAO), "ETOPO" (ETOPO 2022, 60″) or "GLORYS" (GLORYS's own sea floor)
+bottom           = "partial"     # "partial": bottom cells cut at the sea floor; "full": whole cells
+
+[ocean]
+bottom_drag_coefficient = 1e-3      # NEMO's default (NumericalEarth's is 0.003)
+vertical_mixing_closure = "NEMO"       # NEMO's TKE scheme, with
+nemo_parameters         = "glorys12"   # GLORYS12's NEMO 3.1 TKE defaults
+air_sea_fluxes          = "core"       # CORE bulk formulae (Large & Yeager) over open water
+
+[sea_ice]
+air_ice_fluxes             = "core"     # constant transfer coefficients over sea ice (1.63e-3)
+ice_salinity               = 6          # g/kg
+ice_ocean_drag_coefficient = 5e-3
+ice_compressive_strength   = 40000      # P*, N/m² (reference 20 000)
+albedo                     = "ccsm3"    # state-dependent sea-ice albedo
+
+[time]
+start_date = 2004-09-01   # initial condition (GLORYS); the run starts at 00:00 on this date
+end_date   = 2005-01-01   # the run ends at 00:00 on this date; for short tests a date and time, e.g. 1993-01-01T03:00
+dt_minutes = 10           # time step
+
+[atmosphere]
+jra55 = "multi_year"   # "multi_year": JRA55 for the run's own dates; "repeat_year": the 1990–91 repeat year
+pressure          = true   # JRA55's sea-level pressure acts on the ocean. On the current NumericalEarth pin it does anyway
+                           # (NumericalEarth 7e86edc forwards it to the nested child), so true here only says what runs
+inverse_barometer = true   # the model's inverse-barometer response added to GLORYS's η at the open sides
+
+[output]
+average_hours   = 24      # time-averaged output (3D ocean, free surface, sea ice), written to output_dir
+checkpoint_days = 30      # how often the full model state is saved for restarts
+restart         = false   # true: continue from the latest checkpoint in output_dir
+monitor_hours   = 1       # monitor.csv: transports through the open sides, mean η against GLORYS's, volume budget,
+                          # fastest point (plotting/volume_budget.jl, plotting/max_speed.jl); 0 = off
+
+[transports]
+# Volume, heat, salt and freshwater transports through the sections and the open boundaries (see transports.jl).
+online                = true   # true: computed every time step and averaged over average_hours, written to arctic_transports.jld2
+reference_temperature = 0      # heat transport relative to this temperature (°C)
+reference_salinity    = 34.8   # freshwater transport relative to this salinity (g/kg)
+
+# The sections are in sections.toml, the same for every run (they are also boundaries of the PAN regions). All are
+# computed; to compute only some, list them: sections = ["fram_strait", "barents_sea_opening"]
+
+[boundaries]
+velocity_inflow_days = 0.0417   # oblique radiation on u, v: nudging timescale toward GLORYS on inflow (0.0417 days = 1 hour).
+                                # With 1 day, a partial bottom cell on the Atlantic open face drifted to −0.9 m/s
+                                # (GLORYS −0.26); 1 hour removes it and moves the section transports by < 0.1 Sv
+tracer_inflow_km     = 20  # T, S reservoir inflow relaxation length, both open sides
+relaxation_hours     = 6   # T, S and baroclinic u, v relax toward GLORYS in a ~2/3° band along the open sides
+                           # over this timescale; 0 = off (nested_ocean_model's default is 6)
+
+# Volume control (volume_control.jl): the net inflow through the two open sides together is pinned at every barotropic
+# substep, as NEMO and ROMS do; Flather splits it between the sides. Without it the domain's volume drifts from GLORYS's.
+follow_glorys_volume      = true   # true: the net inflow follows GLORYS's domain-mean η, with the surface freshwater handed back
+volume_relaxation_days    = 1      # with follow_glorys_volume: time over which the remaining drift from GLORYS's mean η is removed
+follow_glorys_tendency    = false  # with follow_glorys_volume: true also follows GLORYS's rate of change exactly
+# net_inflow_Sv           = 0.0    # with follow_glorys_volume = false: a constant net inflow instead (Sv, positive into the domain);
+                                   # with neither, Flather alone (no volume control)
+net_inflow_depth_exponent = 0.5    # the pin's correction to each boundary column ∝ Hᵖ: 0 uniform per length, 1 uniform velocity
+                                   # (NEMO, ROMS), 0.5 a uniform shift of GLORYS's η in Flather
