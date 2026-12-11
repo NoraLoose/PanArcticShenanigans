@@ -246,11 +246,14 @@ land          = JRA55PrescribedLand(child.grid; jra55..., dir_kw...)
 #   [sea_ice] air_ice_fluxes = "core"         over sea ice: constant transfer coefficients for momentum, heat and vapour,
 #   [sea_ice] air_ice_transfer_coefficient    1.63e-3 by default (CORE/CICE; NEMO 3.6's sbcblk_core has 1.4e-3, as LIM2)
 # Heat and vapour coefficients change too, not only the drag.
+#   [sea_ice] air_ice_momentum_transfer_coefficient   optional: the momentum (drag) coefficient alone, for sensitivity
+#                                             tests of the wind stress on the ice; default air_ice_transfer_coefficient
 air_sea_fluxes = get(ocean_settings, "air_sea_fluxes", "similarity")
 air_ice_fluxes = get(sea_ice_settings, "air_ice_fluxes", "similarity")
 air_sea_fluxes in ("similarity", "core") || error("[ocean] air_sea_fluxes must be \"similarity\" or \"core\", not \"$air_sea_fluxes\"")
 air_ice_fluxes in ("similarity", "core") || error("[sea_ice] air_ice_fluxes must be \"similarity\" or \"core\", not \"$air_ice_fluxes\"")
 air_ice_transfer_coefficient = Float64(get(sea_ice_settings, "air_ice_transfer_coefficient", 1.63e-3))
+air_ice_momentum_coefficient = Float64(get(sea_ice_settings, "air_ice_momentum_transfer_coefficient", air_ice_transfer_coefficient))
 
 interface_kw = (;)   # the flux formulations for EarthSystemModel; empty: NumericalEarth's defaults
 ice_ocean_heat_flux == "lim2" && (interface_kw = merge(interface_kw, (; sea_ice_ocean_heat_flux = lim2_heat_flux(sea_ice, child))))
@@ -262,11 +265,14 @@ if air_sea_fluxes == "core"
 end
 if air_ice_fluxes == "core"
     core_ice_fluxes = CoefficientBasedFluxes(eltype(child.grid);
-                                             transfer_coefficients = ntuple(_ -> air_ice_transfer_coefficient, 3))
+                                             transfer_coefficients = (air_ice_momentum_coefficient,     # momentum
+                                                                      air_ice_transfer_coefficient,     # heat
+                                                                      air_ice_transfer_coefficient))    # vapour
     interface_kw = merge(interface_kw, (; atmosphere_sea_ice_fluxes = core_ice_fluxes))
 end
 @info "Air–sea fluxes: $air_sea_fluxes; air–ice fluxes: $air_ice_fluxes" *
-      (air_ice_fluxes == "core" ? " (transfer coefficient $air_ice_transfer_coefficient)" : "")
+      (air_ice_fluxes == "core" ? " (transfer coefficients: momentum $air_ice_momentum_coefficient, " *
+                                  "heat and vapour $air_ice_transfer_coefficient)" : "")
 
 coupled_model = EarthSystemModel(; ocean, sea_ice, land, atmosphere, radiation, interface_kw...)
 
