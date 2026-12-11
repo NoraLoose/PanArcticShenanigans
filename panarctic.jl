@@ -88,7 +88,9 @@ closure_name == "CATKE" && @info "Vertical mixing: CATKE"
 time_discretization = AdaptiveVerticallyImplicitDiscretization(cfl=0.5)
 net_inflow = net_inflow_setting(bc)
 net_inflow_depth_exponent = get(bc, "net_inflow_depth_exponent", 0)
-@info "Open boundaries: net inflow $(net_inflow isa Ref ? "follows GLORYS's volume" : something(net_inflow, "free (Flather only)")) (m³/s), pin ∝ H^$net_inflow_depth_exponent"
+@info "Open boundaries: net inflow " * (net_inflow isa Ref ? "follows GLORYS's volume, pin ∝ H^$net_inflow_depth_exponent" :
+                                        isnothing(net_inflow) ? "free (Flather only)" :
+                                        "$(net_inflow / 1e6) Sv, pin ∝ H^$net_inflow_depth_exponent")
 
 ocean = nested_ocean_simulation(grid, dataset;
                                 dates = (start_date, end_date),
@@ -193,9 +195,10 @@ unstable = [(i, j, k) for i in 1:Nx, j in 1:Ny, k in 2:Nz if wet[i, j, k-1] && w
 if isempty(unstable)
     @info "Initial state is gravitationally stable (no N² < -1e-6 s⁻² between wet cells)"
 else
-    @warn "$(length(unstable)) faces with N² < -1e-6 s⁻² in the initial state; the five most unstable (i, j, k):"
+    @warn "$(length(unstable)) faces with N² < -1e-6 s⁻² in the initial state$(arch isa Distributed ? " (this rank's piece)" : ""); " *
+          "the five most unstable (i, j, k of the whole grid):"
     for (i, j, k) in first(sort(unstable, by = c -> N²[c...]), 5)
-        @warn @sprintf("   (%d, %d, %d)   N² = %.2e s⁻²", i, j, k, N²[i, j, k])
+        @warn @sprintf("   (%d, %d, %d)   N² = %.2e s⁻²", i₀ + i, j₀ + j, k, N²[i, j, k])
     end
 end
 

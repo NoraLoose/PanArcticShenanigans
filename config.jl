@@ -7,6 +7,8 @@ Pkg.activate(@__DIR__)
 
 using TOML
 
+include("ranks.jl")   # launched_ranks, launched_rank; information from rank 0 only when split
+
 config_file = isempty(ARGS) ? joinpath(@__DIR__, "config.toml") : ARGS[1]
 config = TOML.parsefile(config_file)
 @info "Settings from $config_file" config

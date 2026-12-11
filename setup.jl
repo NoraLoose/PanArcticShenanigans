@@ -20,7 +20,6 @@ Base.include(Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeS
 # launched on Px × Py ranks (e.g. oceananigans-hpc's tools/run_local.sh --gpus 4). Started as a single process (the
 # plotting and analysis scripts), the grid is not split. Default [1, 1].
 Px, Py = get(get(config, "parallel", Dict{String, Any}()), "partition", [1, 1])
-launched_ranks = parse(Int, get(ENV, "OMPI_COMM_WORLD_SIZE", get(ENV, "PMI_SIZE", get(ENV, "SLURM_NTASKS", "1"))))
 Py == 1 || launched_ranks == 1 ||
     error("[parallel] partition = [Px, 1] for now: with a split in y, the ranks would ask for different strips of the parent, which only rank 0 downloads (distributed_bounding_box.jl)")
 device_architecture = config["architecture"] == "GPU" ? GPU() : CPU()
@@ -45,8 +44,13 @@ grid_kw = (; size = (round(Int, (x₂ - x₁) / spacing), round(Int, (y₂ - y�
 underlying_grid = ConformalConicGrid(arch; grid_kw...)
 
 Nx, Ny = size(underlying_grid)[1:2]   # this rank's piece (the whole grid on one GPU)
+# Sizes of the pieces along one direction (the last takes the remainder, as in rank_offsets)
+function piece_sizes(N, P)
+    first_pieces = [local_size(N, P, r) for r in 1:P-1]
+    return join([first_pieces; N - sum(first_pieces; init = 0)], " + ")
+end
 @info "Grid: $(grid_kw.size[1]) × $(grid_kw.size[2]) × $Nz, largest spacing $(spacing / 1e3) km" *
-      (arch isa Distributed ? ", split $Px × $Py: rank $rank has $Nx × $Ny" : "")
+      (arch isa Distributed ? ", split $Px × $Py into ($(piece_sizes(grid_kw.size[1], Px))) × ($(piece_sizes(grid_kw.size[2], Py)))" : "")
 
 # Bathymetry ([grid] bathymetry), regridded on a CPU copy of the grid (the global file would otherwise go to the GPU:
 # ~28 GB for GEBCO, too much for 40 GB cards):
