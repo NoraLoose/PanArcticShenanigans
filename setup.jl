@@ -22,8 +22,9 @@ Base.include(Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeS
 Px, Py = get(get(config, "parallel", Dict{String, Any}()), "partition", [1, 1])
 Py == 1 || launched_ranks == 1 ||
     error("[parallel] partition = [Px, 1] for now: with a split in y, the ranks would ask for different strips of the parent, which only rank 0 downloads (distributed_bounding_box.jl)")
-device_architecture = config["architecture"] == "GPU" ? GPU() : CPU()
-arch = Px * Py == 1 || launched_ranks == 1 ? device_architecture :
+prefetching = @isdefined(prefetch_stage)   # prefetch.jl: the whole grid, on the CPU, without its sea floor
+device_architecture = config["architecture"] == "GPU" && !prefetching ? GPU() : CPU()
+arch = Px * Py == 1 || launched_ranks == 1 || prefetching ? device_architecture :
        Distributed(device_architecture; partition = Partition(Px, Py))
 rank = arch isa Distributed ? arch.local_rank : 0
 
@@ -74,21 +75,25 @@ else
     error("[grid] bathymetry must be \"GEBCO2026\", \"ETOPO\" or \"GLORYS\", not \"$bathymetry\"")
 end
 
-# Split: rank 0 regrids first (and fills the cache), then the others read it; each keeps its own piece
-rank == 0 && (bottom_height = global_bottom_height())
-arch isa Distributed && global_barrier()
-rank == 0 || (bottom_height = global_bottom_height())
-i₀, j₀ = arch isa Distributed ? rank_offsets(arch, grid_kw.size) : (0, 0)
+if prefetching   # the files the run reads depend only on the grid, not on its sea floor
+    grid = underlying_grid
+else
+    # Split: rank 0 regrids first (and fills the cache), then the others read it; each keeps its own piece
+    rank == 0 && (bottom_height = global_bottom_height())
+    arch isa Distributed && global_barrier()
+    rank == 0 || (bottom_height = global_bottom_height())
+    i₀, j₀ = arch isa Distributed ? rank_offsets(arch, grid_kw.size) : (0, 0)
 
-# Bottom cells ([grid] bottom): "partial" (default) cuts the bottom cell at the sea floor; "full" uses whole cells
-# (the sea floor moves to the nearest cell face). The bottom jets that partial cells allowed (Oceananigans issue #6532)
-# are fixed in Oceananigans since #6538.
-bottom_kind = get(config["grid"], "bottom", "partial")
-bottom_kind in ("partial", "full") || error("[grid] bottom must be \"partial\" or \"full\", not \"$bottom_kind\"")
-Bottom = bottom_kind == "full" ? GridFittedBottom : PartialCellBottom
-grid = ImmersedBoundaryGrid(underlying_grid, Bottom(Array(interior(bottom_height, i₀+1:i₀+Nx, j₀+1:j₀+Ny, 1)));
-                            active_cells_map = true)
-@info "Bathymetry: $bathymetry, $bottom_kind bottom cells"
+    # Bottom cells ([grid] bottom): "partial" (default) cuts the bottom cell at the sea floor; "full" uses whole cells
+    # (the sea floor moves to the nearest cell face). The bottom jets that partial cells allowed (Oceananigans issue #6532)
+    # are fixed in Oceananigans since #6538.
+    bottom_kind = get(config["grid"], "bottom", "partial")
+    bottom_kind in ("partial", "full") || error("[grid] bottom must be \"partial\" or \"full\", not \"$bottom_kind\"")
+    Bottom = bottom_kind == "full" ? GridFittedBottom : PartialCellBottom
+    grid = ImmersedBoundaryGrid(underlying_grid, Bottom(Array(interior(bottom_height, i₀+1:i₀+Nx, j₀+1:j₀+Ny, 1)));
+                                active_cells_map = true)
+    @info "Bathymetry: $bathymetry, $bottom_kind bottom cells"
+end
 
 # ## Dates
 #
