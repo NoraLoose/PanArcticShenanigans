@@ -62,7 +62,7 @@ end
 
 function GLORYSVolumeTarget(net_inflow, child, parent_η, relaxation_time, tendency)
     arch   = architecture(child.grid)
-    grid   = on_architecture(CPU(), child.grid)
+    grid   = on_architecture(CPU(), child.grid.underlying_grid)   # the immersed grid of a rank does not move to the CPU
     Nx, Ny = size(grid)[1:2]
     bottom = Array(interior(bottom_height_field(child.grid)))[:, :, 1]
     area   = [bottom[i, j] < 0 ? Azᶜᶜᶜ(i, j, 1, grid) : 0.0 for i in 1:Nx, j in 1:Ny]
