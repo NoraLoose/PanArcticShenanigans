@@ -7,6 +7,11 @@ include("jra55_read_fix.jl")
 # The atmospheric pressure on the nested ocean ([atmosphere] pressure, off by default; see config.toml). NumericalEarth
 # applies it to a nested ocean by itself, so switching it off needs nested_pressure_off.jl
 get(config["atmosphere"], "pressure", false) || include("nested_pressure_off.jl")
+# The inverse-barometer sea level at the open sides follows from the dataset (NumericalEarth #676: GLORYS's η has none,
+# so the model's own response to the pressure is added, zero when pressure = false); there is no switch for it
+haskey(config["atmosphere"], "inverse_barometer") &&
+    error("[atmosphere] inverse_barometer is gone: NumericalEarth adds the inverse barometer to GLORYS's sea level " *
+          "whenever pressure = true (and it is zero when pressure = false). Remove the line from $config_file")
 
 # The bottom jets of partial cells (Oceananigans issue #6532) are fixed in Oceananigans itself since #6538 (on its main,
 # pinned in Project.toml); the run-time override of #6533 (partial_cell_fix.jl) is gone with it.
@@ -91,9 +96,6 @@ ocean = nested_ocean_simulation(grid, dataset;
                                 tracer_scheme = TracerReservoir(inflow_length_scale = bc["tracer_inflow_km"] * kilometers),
                                 relaxation_rate = bc["relaxation_hours"] > 0 ? 1 / (bc["relaxation_hours"] * hours) : nothing,
                                 net_inflow, net_inflow_depth_exponent,
-                                # [atmosphere] inverse_barometer = true adds the model's own inverse-barometer response to GLORYS's
-                                # η at the open sides (GLORYS has none); NumericalEarth (#676) now asks the opposite question
-                                parent_includes_inverse_barometer = !get(config["atmosphere"], "inverse_barometer", false),
                                 free_surface = SplitExplicitFreeSurface(grid; cfl = 0.7, fixed_Δt = Δt),
                                 momentum_advection = WENOVectorInvariant(; order=5, time_discretization),
                                 tracer_advection = WENO(; order=7, time_discretization, minimum_buffer_upwind_order=1),
