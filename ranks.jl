@@ -11,10 +11,16 @@ struct RankLogger{L} <: AbstractLogger
     rank   :: Int
 end
 
-Logging.min_enabled_level(l::RankLogger) = l.rank == 0 ? Logging.min_enabled_level(l.logger) : Logging.Warn
+# Every rank still builds every message: a message can hold a reduction over the whole grid (e.g. maximum(abs, u) in
+# the progress callbacks), which all ranks must enter together. Only the printing is left to rank 0.
+Logging.min_enabled_level(l::RankLogger) = Logging.min_enabled_level(l.logger)
 Logging.shouldlog(l::RankLogger, args...) = Logging.shouldlog(l.logger, args...)
 Logging.catch_exceptions(l::RankLogger) = Logging.catch_exceptions(l.logger)
-Logging.handle_message(l::RankLogger, level, message, args...; kwargs...) =
-    Logging.handle_message(l.logger, level, level >= Logging.Warn ? "[rank $(l.rank)] $message" : message, args...; kwargs...)
+
+function Logging.handle_message(l::RankLogger, level, message, args...; kwargs...)
+    level < Logging.Warn && l.rank != 0 && return nothing
+    message = level >= Logging.Warn ? "[rank $(l.rank)] $message" : message
+    return Logging.handle_message(l.logger, level, message, args...; kwargs...)
+end
 
 launched_ranks > 1 && global_logger(RankLogger(global_logger(), launched_rank))
