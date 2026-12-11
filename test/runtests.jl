@@ -155,6 +155,32 @@ in_process = ("PANARCTIC_IN_PROCESS" => "true",)   # compare_with_validation.jl:
         # Everything is there now: a second call computes nothing, and without figures stops there
         @test julia("analysis/compare_with_validation.jl", config("ci"), "--no-figures"; env = in_process)
     end
+    @testset "--output-dir" begin
+        # A run read from its own folder: the reports and figures go there too
+        @test julia("plotting/sea_ice.jl", config("ci"), "--output-dir", output("ci"))
+        @test isfile(joinpath(output("ci"), "sea_ice_extent_pan.png")) && isfile(joinpath(output("ci"), "sea_ice_pan.md"))
+        @test !julia("plotting/sea_ice.jl", config("ci"), "--output-dir")                               # no folder
+        @test !julia("plotting/sea_ice.jl", config("ci"), "--output-dir", joinpath(work, "no_such_run"))
+        # With diagnostics_dir set, --output-dir still reads the run's diagnostics from its own folder (no file is in
+        # diagnostics_dir/ci, so reading from there would fail)
+        paths_with_diagnostics = joinpath(work, "paths_with_diagnostics.toml")
+        open(paths_with_diagnostics, "w") do io
+            paths = TOML.parsefile(ENV["PANARCTIC_PATHS"])
+            paths["paths"]["diagnostics_dir"] = joinpath(work, "diagnostics_elsewhere")
+            TOML.print(io, paths)
+        end
+        rm(joinpath(output("ci"), "sea_ice_pan.md"); force = true)
+        @test julia("plotting/sea_ice.jl", config("ci"), "--output-dir", output("ci");
+                    env = ("PANARCTIC_PATHS" => paths_with_diagnostics,))
+        @test isfile(joinpath(output("ci"), "sea_ice_pan.md"))
+    end
+    @testset "GLORYS over the domain" begin
+        # The domain-wide files (synthetic here), one per variable and day; a second call finds them all
+        @test julia("analysis/download_glorys.jl", "--from", "2005-09-05", "--to", "2005-09-06",
+                    "--variables", "temperature,free_surface")
+        @test julia("analysis/download_glorys.jl", "--from", "2005-09-05", "--to", "2005-09-06",
+                    "--variables", "temperature,free_surface", "--dry-run")
+    end
 end
 
 "validation_runs" in groups && @testset "Validation of two runs together" begin

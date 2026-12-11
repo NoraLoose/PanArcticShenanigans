@@ -28,7 +28,7 @@ PANARCTIC_TESTS=unit,model julia +1.13 --project=. test/runtests.jl   # some gro
 | `unit` | `unit.jl`, and the validation datasets' diagnostics that need no run |
 | `model` | the main run (`ci`: 2 days, 12-hour averages), offline transports |
 | `variant` | `ci_variant` (the same 2 days, daily averages, the other options), offline transports |
-| `validation` | `compare_with_validation.jl` for `ci` |
+| `validation` | `compare_with_validation.jl` for `ci`; `--output-dir`; GLORYS's domain-wide files (`download_glorys.jl`) |
 | `validation_runs` | `compare_with_validation.jl` for `ci` and `ci_variant` together |
 | `figures` | the plotting scripts, on `ci` |
 | `restart` | `ci`'s restart (`ci_restart`); last, as it appends to `ci`'s output |

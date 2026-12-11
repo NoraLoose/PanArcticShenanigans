@@ -21,8 +21,23 @@ atmosphere_forcing = lowercase(get(atmosphere_config, "forcing", "jra55"))
 atmosphere_forcing in ("jra55",) || error("Unknown [atmosphere] forcing \"$atmosphere_forcing\" in $config_file; use \"jra55\"")
 
 experiment = get(config, "experiment", "")   # "" (or no setting): directly in output_dir and figure_dir
-output_dir = mkpath(joinpath(paths["output_dir"], experiment))   # model output
-figure_dir = mkpath(joinpath(paths["figure_dir"], experiment))   # figures and movies
+
+# Optional `--output-dir <folder>` after the config (analysis and plotting scripts): read the run from that folder
+# directly, for example ../panarctic-ne-glorys/output/caa_10km_nemo_core, instead of output_dir/<experiment>, and write
+# the reports, figures and derived diagnostics there too (also when diagnostics_dir is set), so everything about a run
+# is in one folder (no links needed). Without it, as before. Figures comparing several runs (plotting/runs.jl) still go
+# to figure_dir/compare_<experiment>_…: they belong to no single run.
+config_output_option = findfirst(==("--output-dir"), ARGS)
+if isnothing(config_output_option)
+    output_dir = mkpath(joinpath(paths["output_dir"], experiment))   # model output
+    figure_dir = mkpath(joinpath(paths["figure_dir"], experiment))   # figures and movies
+else
+    config_output_option == length(ARGS) && error("--output-dir needs a folder after it")
+    output_dir = abspath(ARGS[config_output_option + 1])
+    isdir(output_dir) || error("--output-dir: no folder $output_dir")
+    figure_dir = output_dir
+    @info "Run folder from --output-dir: reading and writing in $output_dir (figures too)"
+end
 run_config_file = joinpath(output_dir, "config.toml")   # copy of the config of the latest run, written by panarctic.jl
 run_paths_file  = joinpath(output_dir, "paths.toml")    # and of its folders
 
@@ -34,8 +49,9 @@ checkpoint_prefix   = "arctic_checkpoint"   # checkpoints in output_dir, written
 transport_output_file         = joinpath(output_dir, "arctic_transports.jld2")           # online, by panarctic.jl
 offline_transport_output_file = joinpath(output_dir, "arctic_transports_offline.jld2")   # by analysis/transports.jl
 
-# Derived diagnostics of the run, small and worth keeping: in diagnostics_dir/<experiment> if set, else in output_dir
-run_diagnostics_dir = isempty(get(paths, "diagnostics_dir", "")) ? output_dir :
+# Derived diagnostics of the run, small and worth keeping: in diagnostics_dir/<experiment> if set, else in output_dir;
+# with --output-dir always in that folder
+run_diagnostics_dir = !isnothing(config_output_option) || isempty(get(paths, "diagnostics_dir", "")) ? output_dir :
                       mkpath(joinpath(paths["diagnostics_dir"], experiment))
 
 # by analysis/ocean_diagnostics.jl, for a region set (regions.jl)

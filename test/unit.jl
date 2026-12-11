@@ -369,6 +369,12 @@ end
 
     @test level_interfaces([5.0, 15.0, 25.0]) == [0.0, 10.0, 20.0, 30.0]
 
+    # A region cut out of GLORYS's domain-wide files: the points inside its bounds, bounds included
+    @test glorys_index_range(0.5:1:9.5, (2, 5)) == 3:5
+    @test glorys_index_range(0.5:1:9.5, (0.5, 9.5)) == 1:10
+    @test_throws ErrorException glorys_index_range(0.5:1:9.5, (20, 30))
+    @test glorys_domain_region().longitude == (-180, 180) && glorys_domain_region().latitude == (φ_south, 90)
+
     arguments = copy(ARGS)
     append!(ARGS, ["--from", "2005-09-05"])
     @test command_line_option("from") == "2005-09-05"

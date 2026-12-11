@@ -6,7 +6,7 @@
 
 using NumericalEarth, Dates
 using CopernicusMarine   # enables the GLORYS download extension
-using NumericalEarth.DataWrangling: BoundingBox, Metadatum, NCDatasets, Downloads, default_download_directory
+using NumericalEarth.DataWrangling: BoundingBox, Metadatum, NCDatasets, Downloads, default_download_directory, metadata_path
 using NumericalEarth.DataWrangling: inpaint_mask!, NearestNeighborInpainting
 using NumericalEarth.DataWrangling.GLORYS: GLORYSDaily, GLORYSMonthly, GLORYSStatic, GLORYS_dataset_variable_names
 using .NCDatasets: Dataset, dimnames
@@ -15,24 +15,41 @@ using Oceananigans.BoundaryConditions: fill_halo_regions!
 
 glorys_dir = isempty(data_dir) ? default_download_directory(GLORYSDaily()) : data_dir
 
-# A GLORYS variable over `region` (one day or month, or static), with NaN on land: (; lon, lat, depth, data)
+# GLORYS over the whole domain: one file per variable and day (or month), shared by every region and analysis
+# (analysis/download_glorys.jl downloads them ahead)
+glorys_domain_region() = BoundingBox(longitude = (-180, 180), latitude = (φ_south, 90))
+
+# The indices of `coordinates` (increasing) within `bounds`
+function glorys_index_range(coordinates, bounds)
+    first_index, last_index = findfirst(>=(bounds[1]), coordinates), findlast(<=(bounds[2]), coordinates)
+    (isnothing(first_index) || isnothing(last_index) || first_index > last_index) &&
+        error("GLORYS's domain files have no points in $bounds")
+    return first_index:last_index
+end
+
+# A GLORYS variable over `region` (one day or month, or static), with NaN on land: (; lon, lat, depth, data). Cut out of
+# the domain-wide file (downloaded if missing), unless `region` has files of its own from before (its static file is
+# on disk): then from those, as before, so that regions computed earlier keep their exact cells.
 function read_glorys(name, dataset, region; date = nothing)
-    metadata = isnothing(date) ? Metadatum(name; dataset, region, dir = glorys_dir) :
-                                 Metadatum(name; dataset, date, region, dir = glorys_dir)
-    path = Downloads.download(metadata)
+    metadatum(file_region) = isnothing(date) ? Metadatum(name; dataset, region = file_region, dir = glorys_dir) :
+                                               Metadatum(name; dataset, date, region = file_region, dir = glorys_dir)
+    own_files = isfile(metadata_path(Metadatum(:depth; dataset = GLORYSStatic(), region, dir = glorys_dir)))
+    path = Downloads.download(metadatum(own_files ? region : glorys_domain_region()))
     ds   = Dataset(path)
     var  = ds[GLORYS_dataset_variable_names[name]]
     lon, lat = Float64.(ds["longitude"][:]), Float64.(ds["latitude"][:])
+    i = own_files ? eachindex(lon) : glorys_index_range(lon, region.longitude)
+    j = own_files ? eachindex(lat) : glorys_index_range(lat, region.latitude)
     dims = dimnames(var)
     if "depth" in dims
         dims[1:3] == ("longitude", "latitude", "depth") || error("unexpected dimensions $dims in $path")
-        data, depth = Float64.(coalesce.(var[:, :, :, 1], NaN)), Float64.(ds["depth"][:])
+        data, depth = Float64.(coalesce.(var[i, j, :, 1], NaN)), Float64.(ds["depth"][:])
     else
         dims[1:2] == ("longitude", "latitude") || error("unexpected dimensions $dims in $path")
-        data, depth = Float64.(coalesce.(ndims(var) == 3 ? var[:, :, 1] : var[:, :], NaN)), nothing
+        data, depth = Float64.(coalesce.(ndims(var) == 3 ? var[i, j, 1] : var[i, j], NaN)), nothing
     end
     close(ds)
-    return (; lon, lat, depth, data)
+    return (; lon = lon[i], lat = lat[j], depth, data)
 end
 
 # Interfaces of GLORYS's levels (m below the surface), halfway between the level depths, the top one at the surface
@@ -102,7 +119,7 @@ function glorys_ocean_diagnostics!(days; settings, set_names)
     folder  = glorys_folder()
     dataset = glorys_means() == "monthly" ? GLORYSMonthly() : GLORYSDaily()
     periods = glorys_periods(days)
-    region  = BoundingBox(longitude = (-180, 180), latitude = (φ_south, 90))
+    region  = glorys_domain_region()
     grid, levels, depths = glorys_grid(region, first(periods); dataset)
     within = within_model_domain(grid)
     sets   = [region_masks(grid; set, within) for set in set_names]
