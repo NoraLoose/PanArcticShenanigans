@@ -8,6 +8,7 @@ GibbsSeaWater = "9a22fb26-0b63-4589-b28e-8f9d0b5c3d05"
 JLD2 = "033835bb-8acc-5ee8-8aae-3f567f8a3819"
 NumericalEarth = "904d977b-046a-4731-8b86-9235c0d1ef02"
 Oceananigans = "9e8cae18-63c1-5223-a75c-80ca9d6e9a09"
+OpenMPI_jll = "fe0851c0-eecd-5654-98d4-656369965a5c"
 Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 
@@ -20,4 +21,5 @@ NumericalEarth = {rev = "fjp/net-inflow-glorys", url = "https://github.com/Numer
 ClimaSeaIce = "0.7"
 NumericalEarth = "0.9"
 Oceananigans = "0.117, 0.118"
+OpenMPI_jll = "~4.1.10"   # as the system OpenMPI 4.1 it is redirected to on pelee, rondeau and the Alliance (README)
 julia = "1.10"

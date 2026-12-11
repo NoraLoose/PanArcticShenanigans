@@ -56,13 +56,15 @@ To continue a run from its latest checkpoint, set `restart = true` and run again
 
 `[parallel] partition = [Px, Py]` splits the grid into Px × Py pieces, one GPU (MPI rank) each, when `panarctic.jl` is
 launched on Px × Py ranks; started as a single process (as the plotting and analysis scripts are), the grid is not
-split. Each machine needs its MPI library set once, which writes `LocalPreferences.toml` (not in the repo), e.g. with
-[oceananigans-hpc](https://github.com/francispoulin/oceananigans-hpc):
+split. MPI.jl must use the machine's own MPI library: its settings (MPIPreferences) are taken from an environment set up
+for the machine, stacked behind this one, e.g. [oceananigans-hpc](https://github.com/francispoulin/oceananigans-hpc)'s:
 
 ```bash
-bash $OCEAN_HPC_ROOT/setup/configure_mpi.sh .                                   # once per machine
+export JULIA_LOAD_PATH="@:$OCEAN_HPC_ROOT:@stdlib"   # its MPI settings; the packages still come from this Manifest
 bash $OCEAN_HPC_ROOT/tools/run_local.sh --gpus 4 panarctic.jl config_myname.toml  # with partition = [2, 2] or [4, 1]
 ```
+
+`OpenMPI_jll` stays at 4.1 (`[compat]`), the version of the system OpenMPI that it is redirected to on OpenMPI machines.
 
 The split grid comes from `distributed_conformal_conic_grid.jl` until Oceananigans has it. Not yet on a split grid: the
 monitor (`[output] monitor_hours`) and the online transports, which are switched off with a warning, and the analysis and
