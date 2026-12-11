@@ -61,7 +61,7 @@ for the machine, stacked behind this one, e.g. [oceananigans-hpc](https://github
 
 ```bash
 export JULIA_LOAD_PATH="@:$OCEAN_HPC_ROOT:@stdlib"   # its MPI settings; the packages still come from this Manifest
-bash $OCEAN_HPC_ROOT/tools/run_local.sh --gpus 4 panarctic.jl config_myname.toml  # with partition = [2, 2] or [4, 1]
+bash $OCEAN_HPC_ROOT/tools/run_local.sh --gpus 4 panarctic.jl config_myname.toml  # with partition = [4, 1] (in x only, for now)
 ```
 
 `OpenMPI_jll` stays at 4.1 (`[compat]`), the version of the system OpenMPI that it is redirected to on OpenMPI machines.

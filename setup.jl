@@ -19,6 +19,8 @@ include("distributed_bounding_box.jl")         # the region of the whole domain 
 # plotting and analysis scripts), the grid is not split. Default [1, 1].
 Px, Py = get(get(config, "parallel", Dict{String, Any}()), "partition", [1, 1])
 launched_ranks = parse(Int, get(ENV, "OMPI_COMM_WORLD_SIZE", get(ENV, "PMI_SIZE", get(ENV, "SLURM_NTASKS", "1"))))
+Py == 1 || launched_ranks == 1 ||
+    error("[parallel] partition = [Px, 1] for now: with a split in y, the ranks would ask for different strips of the parent, which only rank 0 downloads (distributed_bounding_box.jl)")
 device_architecture = config["architecture"] == "GPU" ? GPU() : CPU()
 arch = Px * Py == 1 || launched_ranks == 1 ? device_architecture :
        Distributed(device_architecture; partition = Partition(Px, Py))
