@@ -1,4 +1,6 @@
 paths_local.toml
+# This machine's MPI library (MPIPreferences)
+LocalPreferences.toml
 
 # Test runs (test/runtests.jl, test/real_data.jl) and coverage
 test/work/

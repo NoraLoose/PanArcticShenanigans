@@ -9,6 +9,10 @@
 architecture = "GPU"   # "GPU" or "CPU"
 experiment   = "test"  # name of the run: output and figures go to output_dir/<experiment> and figure_dir/<experiment>
 
+[parallel]
+partition = [1, 1]   # [Px, Py]: split the grid into Px × Py pieces, one GPU (MPI rank) each, when launched on Px × Py
+                     # ranks (README, "Several GPUs"); [1, 1]: one GPU
+
 [grid]
 spacing_km = 15     # largest horizontal grid spacing [km] (at the pole; ~15% finer near the Atlantic edge)
 Nz         = 20     # vertical levels

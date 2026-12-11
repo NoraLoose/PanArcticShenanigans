@@ -21,10 +21,13 @@ include("transports.jl")
 include("volume_control.jl")
 include("monitor.jl")
 
-# Keep the config and folders of this run with its output (replacing those of an earlier run of the same experiment)
-isfile(run_config_file) && samefile(config_file, run_config_file) || cp(config_file, run_config_file; force = true)
-isfile(run_paths_file) && samefile(paths_file, run_paths_file) || cp(paths_file, run_paths_file; force = true)
-cp(joinpath(@__DIR__, "sections.toml"), joinpath(output_dir, "sections.toml"); force = true)   # the transport sections
+# Keep the config and folders of this run with its output (replacing those of an earlier run of the same experiment);
+# on a split grid, rank 0 does it
+if rank == 0
+    isfile(run_config_file) && samefile(config_file, run_config_file) || cp(config_file, run_config_file; force = true)
+    isfile(run_paths_file) && samefile(paths_file, run_paths_file) || cp(paths_file, run_paths_file; force = true)
+    cp(joinpath(@__DIR__, "sections.toml"), joinpath(output_dir, "sections.toml"); force = true)   # the transport sections
+end
 @info "Experiment \"$experiment\": output in $output_dir, config, folders and sections copied to $output_dir"
 
 using Oceananigans.BoundaryConditions: ObliqueRadiation, TracerReservoir
@@ -279,6 +282,11 @@ add_callback!(simulation, ice_progress, TimeInterval(1hours))
 # GLORYS's free surface over the whole domain (2D, small), for the volume control and the monitor; the run itself
 # holds GLORYS only on strips along the open sides
 monitor_hours = get(config["output"], "monitor_hours", 0)
+# The monitor and the online transports need the whole grid on one rank (global indices and sums): off when it is split
+if arch isa Distributed && monitor_hours > 0
+    @warn "[output] monitor_hours: the monitor does not run on a split grid yet; it is off for this run"
+    monitor_hours = 0
+end
 if net_inflow isa Ref || monitor_hours > 0
     parent_η = parent_free_surface(grid, dataset, (start_date, end_date + Day(1)); dir_kw...)
 end
@@ -331,7 +339,12 @@ end
 # Transports through the sections in [transports] and the open boundaries (transports.jl): computed every time step and
 # averaged over the same interval, so they include the covariance of velocity and tracers within each average, which
 # transports computed offline from the averaged fields (analysis/transports.jl) miss.
-if get(transport_settings(config), "online", false)
+online_transports = get(transport_settings(config), "online", false)
+if online_transports && arch isa Distributed
+    @warn "[transports] online: the online transports do not run on a split grid yet; they are off for this run"
+    online_transports = false
+end
+if online_transports
     # On the child's grid, which the model runs on (Open sides, bathymetry blended toward GLORYS near them)
     sections = vcat(gateway_sections(child.grid, config), boundary_sections(child.grid))
     ρ₀, cₚ = reference_density(ocean), heat_capacity(ocean)

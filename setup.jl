@@ -10,8 +10,18 @@ using Oceananigans.Architectures: on_architecture
 using NumericalEarth.DataWrangling: GEBCO2026, ETOPO2022   # not exported by NumericalEarth
 using Dates, CUDA
 using CopernicusMarine   # enables the GLORYS download extension
+using Oceananigans.DistributedComputations: Distributed, Partition, global_barrier
+include("distributed_conformal_conic_grid.jl")   # until Oceananigans has it (CliMA/Oceananigans.jl, fjp/distributed-conformal-conic-grid)
 
-arch = config["architecture"] == "GPU" ? GPU() : CPU()
+# Several GPUs (or CPUs): [parallel] partition = [Px, Py] splits the grid into Px × Py pieces, one per MPI rank, when
+# launched on Px × Py ranks (e.g. oceananigans-hpc's tools/run_local.sh --gpus 4). Started as a single process (the
+# plotting and analysis scripts), the grid is not split. Default [1, 1].
+Px, Py = get(get(config, "parallel", Dict{String, Any}()), "partition", [1, 1])
+launched_ranks = parse(Int, get(ENV, "OMPI_COMM_WORLD_SIZE", get(ENV, "PMI_SIZE", get(ENV, "SLURM_NTASKS", "1"))))
+device_architecture = config["architecture"] == "GPU" ? GPU() : CPU()
+arch = Px * Py == 1 || launched_ranks == 1 ? device_architecture :
+       Distributed(device_architecture; partition = Partition(Px, Py))
+rank = arch isa Distributed ? arch.local_rank : 0
 
 # ## Grid
 #
@@ -25,16 +35,13 @@ spacing = config["grid"]["spacing_km"] * kilometers
 z       = ExponentialDiscretization(Nz, -depth, 0; scale = depth/4, mutable = true)
 
 (x₁, x₂), (y₁, y₂) = domain_x, domain_y
-underlying_grid = ConformalConicGrid(arch;
-                                     size = (round(Int, (x₂ - x₁) / spacing), round(Int, (y₂ - y₁) / spacing), Nz),
-                                     x    = (x₁, x₂),
-                                     y    = (y₁, y₂),
-                                     domain_projection...,
-                                     z,
-                                     halo = (7, 7, 7))
+grid_kw = (; size = (round(Int, (x₂ - x₁) / spacing), round(Int, (y₂ - y₁) / spacing), Nz),
+             x = (x₁, x₂), y = (y₁, y₂), domain_projection..., z, halo = (7, 7, 7))
+underlying_grid = ConformalConicGrid(arch; grid_kw...)
 
-Nx, Ny = size(underlying_grid)[1:2]
-@info "Grid: $Nx × $Ny × $Nz, largest spacing $(spacing / 1e3) km"
+Nx, Ny = size(underlying_grid)[1:2]   # this rank's piece (the whole grid on one GPU)
+@info "Grid: $(grid_kw.size[1]) × $(grid_kw.size[2]) × $Nz, largest spacing $(spacing / 1e3) km" *
+      (arch isa Distributed ? ", split $Px × $Py: rank $rank has $Nx × $Ny" : "")
 
 # Bathymetry ([grid] bathymetry), regridded on a CPU copy of the grid (the global file would otherwise go to the GPU:
 # ~28 GB for GEBCO, too much for 40 GB cards):
@@ -46,9 +53,9 @@ Nx, Ny = size(underlying_grid)[1:2]
 # The cache does not depend on the architecture, so CPU and GPU runs share it.
 include("glorys_bathymetry.jl")   # glorys_bottom_height; included here, not in the `if` below (world age)
 bathymetry_kw = (; minimum_depth = 15, interpolation_passes = 2, major_basins = 1)
-cpu_grid      = on_architecture(CPU(), underlying_grid)
+cpu_grid      = ConformalConicGrid(CPU(); grid_kw...)   # the whole grid, also when split: regridded once, then sliced
 bathymetry    = get(config["grid"], "bathymetry", "GEBCO2026")
-bottom_height = if bathymetry == "GEBCO2026"
+global_bottom_height() = if bathymetry == "GEBCO2026"
     regrid_bathymetry(cpu_grid, Metadatum(:bottom_height; dataset = GEBCO2026(), dir_kw...); bathymetry_kw...)
 elseif bathymetry == "ETOPO"
     regrid_bathymetry(cpu_grid, Metadatum(:bottom_height; dataset = ETOPO2022(), dir_kw...); bathymetry_kw...)
@@ -58,13 +65,20 @@ else
     error("[grid] bathymetry must be \"GEBCO2026\", \"ETOPO\" or \"GLORYS\", not \"$bathymetry\"")
 end
 
+# Split: rank 0 regrids first (and fills the cache), then the others read it; each keeps its own piece
+rank == 0 && (bottom_height = global_bottom_height())
+arch isa Distributed && global_barrier()
+rank == 0 || (bottom_height = global_bottom_height())
+i₀, j₀ = arch isa Distributed ? rank_offsets(arch, grid_kw.size) : (0, 0)
+
 # Bottom cells ([grid] bottom): "partial" (default) cuts the bottom cell at the sea floor; "full" uses whole cells
 # (the sea floor moves to the nearest cell face). The bottom jets that partial cells allowed (Oceananigans issue #6532)
 # are fixed in Oceananigans since #6538.
 bottom_kind = get(config["grid"], "bottom", "partial")
 bottom_kind in ("partial", "full") || error("[grid] bottom must be \"partial\" or \"full\", not \"$bottom_kind\"")
 Bottom = bottom_kind == "full" ? GridFittedBottom : PartialCellBottom
-grid = ImmersedBoundaryGrid(underlying_grid, Bottom(Array(interior(bottom_height, :, :, 1))); active_cells_map = true)
+grid = ImmersedBoundaryGrid(underlying_grid, Bottom(Array(interior(bottom_height, i₀+1:i₀+Nx, j₀+1:j₀+Ny, 1)));
+                            active_cells_map = true)
 @info "Bathymetry: $bathymetry, $bottom_kind bottom cells"
 
 # ## Dates

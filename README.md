@@ -52,6 +52,22 @@ Each run has an experiment name (`experiment` in the config). Its output goes to
 
 To continue a run from its latest checkpoint, set `restart = true` and run again with the same experiment name. The run still ends at `end_date`.
 
+## Several GPUs
+
+`[parallel] partition = [Px, Py]` splits the grid into Px × Py pieces, one GPU (MPI rank) each, when `panarctic.jl` is
+launched on Px × Py ranks; started as a single process (as the plotting and analysis scripts are), the grid is not
+split. Each machine needs its MPI library set once, which writes `LocalPreferences.toml` (not in the repo), e.g. with
+[oceananigans-hpc](https://github.com/francispoulin/oceananigans-hpc):
+
+```bash
+bash $OCEAN_HPC_ROOT/setup/configure_mpi.sh .                                   # once per machine
+bash $OCEAN_HPC_ROOT/tools/run_local.sh --gpus 4 panarctic.jl config_myname.toml  # with partition = [2, 2] or [4, 1]
+```
+
+The split grid comes from `distributed_conformal_conic_grid.jl` until Oceananigans has it. Not yet on a split grid: the
+monitor (`[output] monitor_hours`) and the online transports, which are switched off with a warning, and the analysis and
+plotting scripts, which read one output file (a split run writes one per rank, `_rank0`, `_rank1`, ...).
+
 ## Transports
 
 Volume, heat, salt and freshwater transports through Fram Strait, the Barents Sea Opening, Bering Strait and Davis Strait (positive into the Arctic), through the Greenland-Scotland Ridge west of Iceland (`denmark_strait`), east of it (`iceland_scotland`) and from Scotland to Norway (`north_sea`) (positive north into the Nordic Seas), in Sv, TW, kg/s and Sv, and through the two open boundaries (`atlantic_boundary`, `pacific_boundary`; positive into the domain). The sections are defined in `sections.toml` as longitude/latitude waypoints, the same for every run; `sections = [...]` in `[transports]` picks some of them. They also bound the PAN regions (Fram Strait and the Greenland-Scotland Ridge). They don't depend on the grid: the faces they cross are found on whatever grid the run uses. Both ends of a section should be on land; a warning says when one isn't. Heat and freshwater are relative to `reference_temperature` and `reference_salinity`.

@@ -21,6 +21,8 @@
 # per length, 1 a uniform velocity (NEMO, ROMS), ½ a uniform shift of the exterior η in Flather.
 
 using Oceananigans.Operators: Azᶜᶜᶜ
+using Oceananigans.Architectures: architecture, child_architecture
+using Oceananigans.DistributedComputations: all_reduce   # sums over the ranks of a split grid (the value itself on one)
 using Oceananigans.ImmersedBoundaries: bottom_height_field
 using Oceananigans.OutputReaders: Clamp
 using NumericalEarth.DataWrangling: bracketing_dates, default_horizontal_padding
@@ -40,7 +42,7 @@ function parent_free_surface(grid, dataset, dates; dir_kw...)
     region   = BoundingBox(grid.underlying_grid; padding = default_horizontal_padding(dataset))
     native   = bracketing_dates(dataset, :free_surface, dates)
     metadata = Metadata(:free_surface; dataset, dates = native, region, dir_kw...)
-    return FieldTimeSeries(metadata, Oceananigans.Architectures.architecture(grid);
+    return FieldTimeSeries(metadata, child_architecture(architecture(grid));   # each rank reads over its own piece
                            time_indices_in_memory = length(native), time_indexing = Clamp(), start_time = first(dates))
 end
 
@@ -59,18 +61,18 @@ struct GLORYSVolumeTarget{R, C, J, H, M}
 end
 
 function GLORYSVolumeTarget(net_inflow, child, parent_η, relaxation_time, tendency)
-    arch   = Oceananigans.Architectures.architecture(child.grid)
+    arch   = architecture(child.grid)
     grid   = on_architecture(CPU(), child.grid)
     Nx, Ny = size(grid)[1:2]
     bottom = Array(interior(bottom_height_field(child.grid)))[:, :, 1]
     area   = [bottom[i, j] < 0 ? Azᶜᶜᶜ(i, j, 1, grid) : 0.0 for i in 1:Nx, j in 1:Ny]
-    A      = sum(area)
+    A      = all_reduce(+, sum(area), arch)
 
     ηᵖ = Field{Center, Center, Nothing}(child.grid)
     times = collect(Float64, parent_η.times)
     means = map(times) do t
         sample_parent!(ηᵖ, boundary_location(:η), parent_η, t)
-        sum(Array(interior(ηᵖ))[:, :, 1] .* area) / A
+        all_reduce(+, sum(Array(interior(ηᵖ))[:, :, 1] .* area), arch) / A
     end
 
     target = GLORYSVolumeTarget(net_inflow, on_architecture(arch, area), child.forcing.η.parameters,
@@ -80,7 +82,8 @@ function GLORYSVolumeTarget(net_inflow, child, parent_η, relaxation_time, tende
     return target
 end
 
-model_mean(target) = sum(view(interior(target.displacement), :, :, 1) .* target.cell_area) / target.area
+model_mean(target) = all_reduce(+, sum(view(interior(target.displacement), :, :, 1) .* target.cell_area),
+                                architecture(target.displacement)) / target.area
 
 # Slopes at the daily means: the harmonic mean of the neighbouring secants, zero where they differ in sign
 # (Fritsch & Butland 1984), so the cubic between two means never overshoots them
@@ -108,7 +111,7 @@ end
 function set_net_inflow!(sim, target)
     η̄ᴳ, ∂tη̄ᴳ = glorys_mean(target, time(sim))
     η̄₀, η̄ᴳ₀  = target.initial_means[]
-    F = sum(view(interior(target.freshwater), :, :, 1) .* target.cell_area)
+    F = all_reduce(+, sum(view(interior(target.freshwater), :, :, 1) .* target.cell_area), architecture(target.displacement))
     A = target.area
     target.net_inflow[] = A * ∂tη̄ᴳ * target.tendency - F + A * ((η̄ᴳ - η̄ᴳ₀) - (model_mean(target) - η̄₀)) / target.relaxation_time
     return nothing
