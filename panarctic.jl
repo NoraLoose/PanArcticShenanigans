@@ -108,6 +108,9 @@ ocean = nested_ocean_simulation(grid, dataset;
 
 child = ocean.model.child   # the regional ocean model; ocean.model also holds the GLORYS parent
 
+# [test] ocean_only = true: run the ocean alone and stop (ocean_only_test.jl)
+get(get(config, "test", Dict{String, Any}()), "ocean_only", false) && include("ocean_only_test.jl")
+
 # ## Sea ice
 #
 # Ice enters and leaves through the open sides, with GLORYS thickness and concentration on inflow, and starts
