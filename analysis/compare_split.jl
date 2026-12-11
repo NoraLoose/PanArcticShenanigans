@@ -47,7 +47,7 @@ function compare_files(serial_file, rank_files, layout)
         seams = cumsum(piece_sizes(Nx, P))[1:end-1]   # last x index of each piece but the last
 
         for output in outputs
-            @printf("  %-4s %8s %11s %11s %9s %16s %11s\n", output, "time (d)", "max |diff|", "max |value|", "ratio",
+            @printf("  %-4s %8s %11s %11s %9s %16s %11s\n", output, "time (h)", "max |diff|", "max |value|", "ratio",
                     "where (i, j, k)", "near seams")
             for iteration in iterations_of(serial, output)
                 path = "timeseries/$output/$iteration"
@@ -64,7 +64,7 @@ function compare_files(serial_file, rank_files, layout)
                 value = maximum(abs, a)
                 near = isempty(seams) ? 0.0 :
                        maximum(maximum(d[max(1, s - 2):min(size(d, 1), s + 3 + face), :, :]) for s in seams)
-                time = serial["timeseries/t/$iteration"] / 86400
+                time = serial["timeseries/t/$iteration"] / 3600
                 @printf("  %-4s %8.3f %11.3e %11.3e %9.2e %16s %11.3e\n", output, time, diff, value,
                         diff / max(value, eps(value)), string(Tuple(where)), near)
             end
