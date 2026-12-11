@@ -41,7 +41,6 @@ dt_minutes = 20
 [atmosphere]
 forcing           = "jra55"
 pressure          = true
-inverse_barometer = true
 
 [output]
 average_hours   = 24
