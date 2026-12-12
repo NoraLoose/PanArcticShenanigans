@@ -9,16 +9,41 @@
 # round-off at first (the outputs are single precision, ~1e-7 relative); a bug at the seams shows there first.
 
 using JLD2, Printf
+using Oceananigans
+using Oceananigans.Grids: inactive_node
+
+# The grid of the run on one GPU, to leave out the cells inside the sea floor: their values are not used by the model
+# and may differ between runs without meaning anything
+function ocean_grid(serial_dir)
+    try
+        return FieldTimeSeries(joinpath(serial_dir, "arctic_ocean.jld2"), "T"; backend = OnDisk()).grid
+    catch err
+        @warn "No grid from $(serial_dir) ($(sprint(showerror, err))): cells inside the sea floor are compared too"
+        return nothing
+    end
+end
+
+# true at the wet points of a field of interior size sz (single-level fields, such as η and the sea ice: the top level)
+function wet_mask(grid, sz)
+    isnothing(grid) && return trues(sz)
+    Nx, Ny, Nz = size(grid)
+    ℓx = sz[1] == Nx + 1 ? Face() : Center()
+    ℓy = sz[2] == Ny + 1 ? Face() : Center()
+    levels = sz[3] == Nz ? (1:Nz) : (Nz:Nz)
+    return [!inactive_node(i, j, k, grid, ℓx, ℓy, Center()) for i in 1:sz[1], j in 1:sz[2], k in levels]
+end
 
 function compare_split(serial_dir, split_dir; files = ("arctic_ocean", "arctic_sea_ice"))
     layout = nothing
+    grid = ocean_grid(serial_dir)
+    isnothing(grid) || println("Cells inside the sea floor left out (grid of $(serial_dir))")
     for name in files
         serial_file = joinpath(serial_dir, name * ".jld2")
         rank_files  = output_files_of(split_dir, name)
         isfile(serial_file) || (println("$serial_file: not found"); continue)
         isempty(rank_files) && (println("$(joinpath(split_dir, name)).jld2 or _rank*.jld2: not found"); continue)
         println("\n$name: $(basename(serial_file)) against $(join(basename.(rank_files), ", "))")
-        layout = compare_files(serial_file, rank_files, layout)
+        layout = compare_files(serial_file, rank_files, layout, grid)
     end
 end
 
@@ -34,7 +59,7 @@ end
 
 iterations_of(file, output) = sort(filter(k -> all(isdigit, k), keys(file["timeseries/$output"])), by = k -> parse(Int, k))
 
-function compare_files(serial_file, rank_files, layout)
+function compare_files(serial_file, rank_files, layout, grid)
     serial = jldopen(serial_file)
     ranks  = jldopen.(rank_files)
     try
@@ -59,7 +84,7 @@ function compare_files(serial_file, rank_files, layout)
                 b = cat((strip_halos(piece, (size(piece, 1) - n) ÷ 2, H) for (piece, n) in zip(pieces, interiors))...; dims = 1)
                 a = strip_halos(a, H, H)
                 size(a) == size(b) || (println("  $output $iteration: sizes differ, $(size(a)) and $(size(b))"); continue)
-                d = abs.(a .- b)
+                d = abs.(a .- b) .* wet_mask(grid, size(a))
                 diff, where = findmax(d)
                 value = maximum(abs, a)
                 near = isempty(seams) ? 0.0 :
