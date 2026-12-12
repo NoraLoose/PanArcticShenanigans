@@ -1,0 +1,83 @@
+# Extension of the wind-stress-on-ice bound test (253, air–ice momentum coefficient 0.8e-3; heat and vapour 1.63e-3) to
+# 1 Sep 2006 (257): restarts from the latest checkpoint of its continuation (255; iteration 34560 = day 240, 29 Apr 2005,
+# dt = 10 min, checkpoints every 30 days), same settings. Through the 2005 melt season and the validation year
+# (Sep 2005 – Aug 2006, Tsubouchi): does the response shrink when the ice goes and come back with it (momentum through
+# the ice), or keep growing (slow gyre adjustment)? Jan–Apr 2005 it moved Davis by −0.47 Sv, Fram by +0.25 Sv (Fram now
+# 0.2 Sv short of GLORYS) and Bering by +0.26 Sv. Control: the reference hindcast (250) over the same dates. Its own
+# folder, so 255's files are left as they are; it overlaps 255 on 29–30 Apr 2005 (the figure scripts join runs by date,
+# first folder wins). A restart is not bitwise. Not for main (it keeps inverse_barometer, which main no longer accepts
+# after 254).
+#
+# Before running, copy 255's latest checkpoint into this run's output folder (restart = true reads the latest checkpoint
+# there; the clock continues from it, so start_date stays 2004-09-01).
+# ~45 h on one A100 (~490 days at ~11 days/h). Run in a fresh Julia (its own GPU):
+#   empty!(Base.ARGS); push!(Base.ARGS, "config_apr2005_aug2006_7p5km_nz50_albedo_ib_cd1e-3_airicemom0p8e-3.toml")
+#   @eval module TwinAiriceMom0p8e3Ext; include("panarctic.jl"); end
+architecture = "GPU"   # "GPU" or "CPU"
+experiment   = "apr2005_aug2006_7p5km_nz50_albedo_ib_cd1e-3_airicemom0p8e-3"  # name of the run: output and figures go to output_dir/<experiment> and figure_dir/<experiment>
+
+[grid]
+spacing_km = 7.5    # largest horizontal grid spacing [km] (at the pole; ~15% finer near the Atlantic edge)
+Nz         = 50     # vertical levels
+depth      = 5000   # maximum depth (m)
+bathymetry       = "GEBCO2026"   # "GEBCO2026" (15″, with IBCAO), "ETOPO" (ETOPO 2022, 60″) or "GLORYS" (GLORYS's own sea floor)
+bottom           = "partial"     # "partial": bottom cells cut at the sea floor; "full": whole cells
+
+[ocean]
+bottom_drag_coefficient = 1e-3      # NEMO's default (NumericalEarth's is 0.003)
+vertical_mixing_closure = "NEMO"       # NEMO's TKE scheme, with
+nemo_parameters         = "glorys12"   # GLORYS12's NEMO 3.1 TKE defaults
+air_sea_fluxes          = "core"       # CORE bulk formulae (Large & Yeager) over open water
+
+[sea_ice]
+air_ice_fluxes             = "core"     # constant transfer coefficients over sea ice (momentum 0.8e-3, heat and vapour 1.63e-3)
+ice_salinity               = 6          # g/kg
+ice_ocean_drag_coefficient = 5e-3
+ice_compressive_strength   = 20000      # P*, N/m²
+albedo                     = "ccsm3"    # state-dependent sea-ice albedo
+air_ice_momentum_transfer_coefficient = 0.8e-3   # momentum only, about half the default 1.63e-3 (sensitivity bound)
+
+[time]
+start_date = 2004-09-01   # initial condition (GLORYS); the run starts at 00:00 on this date
+end_date   = 2006-09-01   # the run ends at 00:00 on this date; for short tests a date and time, e.g. 1993-01-01T03:00
+dt_minutes = 10           # time step
+
+[atmosphere]
+jra55 = "multi_year"   # "multi_year": JRA55 for the run's own dates; "repeat_year": the 1990–91 repeat year
+pressure          = true   # JRA55's sea-level pressure acts on the ocean. On the current NumericalEarth pin it does anyway
+                           # (NumericalEarth 7e86edc forwards it to the nested child), so true here only says what runs
+inverse_barometer = true   # the model's inverse-barometer response added to GLORYS's η at the open sides
+
+[output]
+average_hours   = 24      # time-averaged output (3D ocean, free surface, sea ice), written to output_dir
+checkpoint_days = 30      # how often the full model state is saved for restarts
+restart         = true    # true: continue from the latest checkpoint in output_dir
+monitor_hours   = 1       # monitor.csv: transports through the open sides, mean η against GLORYS's, volume budget,
+                          # fastest point (plotting/volume_budget.jl, plotting/max_speed.jl); 0 = off
+
+[transports]
+# Volume, heat, salt and freshwater transports through the sections and the open boundaries (see transports.jl).
+online                = true   # true: computed every time step and averaged over average_hours, written to arctic_transports.jld2
+reference_temperature = 0      # heat transport relative to this temperature (°C)
+reference_salinity    = 34.8   # freshwater transport relative to this salinity (g/kg)
+
+# The sections are in sections.toml, the same for every run (they are also boundaries of the PAN regions). All are
+# computed; to compute only some, list them: sections = ["fram_strait", "barents_sea_opening"]
+
+[boundaries]
+velocity_inflow_days = 0.0417   # oblique radiation on u, v: nudging timescale toward GLORYS on inflow (0.0417 days = 1 hour).
+                                # With 1 day, a partial bottom cell on the Atlantic open face drifted to −0.9 m/s
+                                # (GLORYS −0.26); 1 hour removes it and moves the section transports by < 0.1 Sv
+tracer_inflow_km     = 20  # T, S reservoir inflow relaxation length, both open sides
+relaxation_hours     = 6   # T, S and baroclinic u, v relax toward GLORYS in a ~2/3° band along the open sides
+                           # over this timescale; 0 = off (nested_ocean_model's default is 6)
+
+# Volume control (volume_control.jl): the net inflow through the two open sides together is pinned at every barotropic
+# substep, as NEMO and ROMS do; Flather splits it between the sides. Without it the domain's volume drifts from GLORYS's.
+follow_glorys_volume      = true   # true: the net inflow follows GLORYS's domain-mean η, with the surface freshwater handed back
+volume_relaxation_days    = 1      # with follow_glorys_volume: time over which the remaining drift from GLORYS's mean η is removed
+follow_glorys_tendency    = false  # with follow_glorys_volume: true also follows GLORYS's rate of change exactly
+# net_inflow_Sv           = 0.0    # with follow_glorys_volume = false: a constant net inflow instead (Sv, positive into the domain);
+                                   # with neither, Flather alone (no volume control)
+net_inflow_depth_exponent = 0.5    # the pin's correction to each boundary column ∝ Hᵖ: 0 uniform per length, 1 uniform velocity
+                                   # (NEMO, ROMS), 0.5 a uniform shift of GLORYS's η in Flather
