@@ -38,6 +38,7 @@ using ClimaSeaIce.Rheologies: ElastoViscoPlasticRheology
 using ClimaSeaIce.SeaIceDynamics: SplitExplicitSolver
 using ClimaSeaIce: ClimaSeaIce
 Base.include(ClimaSeaIce.SeaIceDynamics, joinpath(@__DIR__, "distributed_sea_ice_substeps.jl"))   # EVP on a split grid
+Base.include(NumericalEarth.Oceans, joinpath(@__DIR__, "distributed_ocean_fluxes.jl"))           # surface stress at the seams
 using NumericalEarth.SeaIces: sea_ice_dynamics
 using NumericalEarth.Radiations: SeaIceAlbedo, SurfaceRadiationProperties
 using NumericalEarth.EarthSystemModels: reference_density, heat_capacity
