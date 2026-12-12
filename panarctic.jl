@@ -36,6 +36,8 @@ using Printf
 using ClimaSeaIce: IncrementalRemapping, snow_slab_thermodynamics, PrescribedTemperature
 using ClimaSeaIce.Rheologies: ElastoViscoPlasticRheology
 using ClimaSeaIce.SeaIceDynamics: SplitExplicitSolver
+using ClimaSeaIce: ClimaSeaIce
+Base.include(ClimaSeaIce.SeaIceDynamics, joinpath(@__DIR__, "distributed_sea_ice_substeps.jl"))   # EVP on a split grid
 using NumericalEarth.SeaIces: sea_ice_dynamics
 using NumericalEarth.Radiations: SeaIceAlbedo, SurfaceRadiationProperties
 using NumericalEarth.EarthSystemModels: reference_density, heat_capacity
