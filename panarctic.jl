@@ -377,4 +377,7 @@ simulation.output_writers[:checkpointer] = Checkpointer(coupled_model;
 # GPU arrays (small boundary rows, so this is cheap).
 restart && CUDA.@allowscalar set!(simulation; checkpoint = :latest)
 
+# [test] halo_steps = N: save every field, halos included, after the first N steps and stop (halos_test.jl)
+haskey(get(config, "test", Dict{String, Any}()), "halo_steps") && include("halos_test.jl")
+
 run!(simulation)
