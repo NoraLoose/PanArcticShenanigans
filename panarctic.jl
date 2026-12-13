@@ -85,6 +85,9 @@ else
     nemo_tke_closure(nemo_parameters; κᵉᵛᵈ = nemo_convective_diffusivity, Cᵉᵇ = nemo_surface_tke)
 end
 closure_name == "CATKE" && @info "Vertical mixing: CATKE"
+# CATKE's convective flux Jᵇ in the halos of a split grid (also used on one GPU, so both read the same halos)
+closure_name == "CATKE" && Base.include(Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities,
+                                        joinpath(@__DIR__, "distributed_catke_convective_flux.jl"))
 
 Δt = config["time"]["dt_minutes"] * minutes
 time_discretization = AdaptiveVerticallyImplicitDiscretization(cfl=0.5)
