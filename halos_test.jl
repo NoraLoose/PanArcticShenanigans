@@ -27,6 +27,7 @@ end
 function stored_fields()
     out = Dict{String, Any}()
     collect_fields!(out, "ocean", merge(child.velocities, child.tracers, (; η = child.free_surface.displacement)), 1)
+    collect_fields!(out, "ocean.closure", child.closure_fields, 2)   # CATKE: κu, κc, κe, Jᵇ, Jʳ (also in the halos)
     ice = sea_ice.model
     collect_fields!(out, "ice", merge(ice.velocities, (; h = ice.ice_thickness, ℵ = ice.ice_concentration)), 1)
     collect_fields!(out, "ice.dynamics", ice.dynamics, 3)   # auxiliaries (stresses) and external stresses
