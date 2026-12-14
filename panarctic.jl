@@ -88,6 +88,9 @@ closure_name == "CATKE" && @info "Vertical mixing: CATKE"
 # CATKE's convective flux Jᵇ in the halos of a split grid (also used on one GPU, so both read the same halos)
 closure_name == "CATKE" && Base.include(Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities,
                                         joinpath(@__DIR__, "distributed_catke_convective_flux.jl"))
+# The hydrostatic pressure's halos below the bottom and above the top in the halo columns of a split grid
+# (z-star's pressure gradient reads them at the seams; also used on one GPU, where interior columns are unchanged)
+Base.include(Oceananigans.Models.NonhydrostaticModels, joinpath(@__DIR__, "distributed_hydrostatic_pressure_halos.jl"))
 
 Δt = config["time"]["dt_minutes"] * minutes
 time_discretization = AdaptiveVerticallyImplicitDiscretization(cfl=0.5)
