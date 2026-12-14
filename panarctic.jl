@@ -311,14 +311,12 @@ if arch isa Distributed && monitor_hours > 0
     @warn "[output] monitor_hours: the monitor does not run on a split grid yet; it is off for this run"
     monitor_hours = 0
 end
-if net_inflow isa Ref || monitor_hours > 0
-    parent_η = parent_free_surface(grid, dataset, (start_date, end_date + Day(1)); dir_kw...)
-end
+monitor_hours > 0 && (parent_η = parent_free_surface(grid, dataset, (start_date, end_date + Day(1)); dir_kw...))
 
 # The net inflow follows GLORYS's domain-mean η: set before every time step (volume_control.jl)
 if net_inflow isa Ref
-    add_glorys_volume_target!(simulation, net_inflow, child, parent_η, bc["volume_relaxation_days"] * days;
-                              tendency = get(bc, "follow_glorys_tendency", false))
+    add_glorys_volume_target!(simulation, net_inflow, child, dataset, (start_date, end_date + Day(1)),
+                              bc["volume_relaxation_days"] * days; tendency = get(bc, "follow_glorys_tendency", false), dir_kw...)
 end
 
 # Transports through the open sides, mean η against GLORYS's, the volume budget and the fastest point (monitor.jl)

@@ -37,13 +37,14 @@ function net_inflow_setting(boundaries)
     return isnothing(Sv) ? nothing : 1e6 * Sv
 end
 
-# GLORYS's free surface on its own grid, over the region of `grid` and bracketing `dates`, held at the ends
-function parent_free_surface(grid, dataset, dates; dir_kw...)
+# GLORYS's free surface on its own grid, over the region of `grid` and bracketing `dates`, held at the ends; every day in
+# memory, on `arch` (each rank reads over its own piece)
+function parent_free_surface(grid, dataset, dates; arch = child_architecture(architecture(grid)), dir_kw...)
     region   = BoundingBox(grid.underlying_grid; padding = default_horizontal_padding(dataset))
     native   = bracketing_dates(dataset, :free_surface, dates)
     metadata = Metadata(:free_surface; dataset, dates = native, region, dir_kw...)
-    return FieldTimeSeries(metadata, child_architecture(architecture(grid));   # each rank reads over its own piece
-                           time_indices_in_memory = length(native), time_indexing = Clamp(), start_time = first(dates))
+    return FieldTimeSeries(metadata, arch; time_indices_in_memory = length(native), time_indexing = Clamp(),
+                           start_time = first(dates))
 end
 
 struct GLORYSVolumeTarget{R, C, J, H, M}
@@ -60,7 +61,9 @@ struct GLORYSVolumeTarget{R, C, J, H, M}
     initial_means   :: M        # (model, GLORYS) domain-mean η at the start (m)
 end
 
-function GLORYSVolumeTarget(net_inflow, child, parent_η, relaxation_time, tendency)
+# Only GLORYS's daily domain means are kept: its η is read on the CPU and sampled onto a CPU copy of the rank's grid, so
+# that no GPU holds every day of it through the run (~14 GB per GPU for two years at 2.5 km)
+function GLORYSVolumeTarget(net_inflow, child, dataset, dates, relaxation_time, tendency; dir_kw...)
     arch   = architecture(child.grid)
     grid   = on_architecture(CPU(), child.grid.underlying_grid)   # the immersed grid of a rank does not move to the CPU
     Nx, Ny = size(grid)[1:2]
@@ -68,7 +71,8 @@ function GLORYSVolumeTarget(net_inflow, child, parent_η, relaxation_time, tende
     area   = [bottom[i, j] < 0 ? Azᶜᶜᶜ(i, j, 1, grid) : 0.0 for i in 1:Nx, j in 1:Ny]
     A      = all_reduce(+, sum(area), arch)
 
-    ηᵖ = Field{Center, Center, Nothing}(child.grid)
+    parent_η = parent_free_surface(child.grid, dataset, dates; arch = CPU(), dir_kw...)
+    ηᵖ = Field{Center, Center, Nothing}(grid)
     times = collect(Float64, parent_η.times)
     means = map(times) do t
         sample_parent!(ηᵖ, boundary_location(:η), parent_η, t)
@@ -126,8 +130,8 @@ function log_volume_target(sim, target)
     return nothing
 end
 
-function add_glorys_volume_target!(simulation, net_inflow, child, parent_η, relaxation_time; tendency = false)
-    target = GLORYSVolumeTarget(net_inflow, child, parent_η, relaxation_time, tendency)
+function add_glorys_volume_target!(simulation, net_inflow, child, dataset, dates, relaxation_time; tendency = false, dir_kw...)
+    target = GLORYSVolumeTarget(net_inflow, child, dataset, dates, relaxation_time, tendency; dir_kw...)
     add_callback!(simulation, sim -> set_net_inflow!(sim, target), IterationInterval(1); name = :glorys_volume_target)
     add_callback!(simulation, sim -> log_volume_target(sim, target), TimeInterval(1hours); name = :volume_log)
     @info @sprintf("Net inflow follows GLORYS's domain-mean η (relaxation time %.1f days, tendency %s)",
