@@ -91,6 +91,8 @@ closure_name == "CATKE" && Base.include(Oceananigans.TurbulenceClosures.TKEBased
 # The hydrostatic pressure's halos below the bottom and above the top in the halo columns of a split grid
 # (z-star's pressure gradient reads them at the seams; also used on one GPU, where interior columns are unchanged)
 Base.include(Oceananigans.Models.NonhydrostaticModels, joinpath(@__DIR__, "distributed_hydrostatic_pressure_halos.jl"))
+# ... and its local halos filled again after the momentum buffer recompute (asynchronous split grids only)
+Base.include(Oceananigans.Models.HydrostaticFreeSurfaceModels, joinpath(@__DIR__, "distributed_hydrostatic_pressure_buffer_halos.jl"))
 
 Δt = config["time"]["dt_minutes"] * minutes
 time_discretization = AdaptiveVerticallyImplicitDiscretization(cfl=0.5)
