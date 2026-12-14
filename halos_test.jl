@@ -28,6 +28,11 @@ function stored_fields()
     out = Dict{String, Any}()
     collect_fields!(out, "ocean", merge(child.velocities, child.tracers, (; η = child.free_surface.displacement)), 1)
     collect_fields!(out, "ocean.closure", child.closure_fields, 2)   # CATKE: κu, κc, κe, Jᵇ, Jʳ (also in the halos)
+    collect_fields!(out, "ocean.free_surface", child.free_surface, 3)   # barotropic U, V, η and their filtered state
+    collect_fields!(out, "ocean.G", child.timestepper.Gⁿ, 1)            # the tendencies of the last stage
+    grid = child.grid                                                   # static and z-star grid fields, halos included
+    collect_fields!(out, "ocean.grid.bottom", grid.immersed_boundary, 1)
+    collect_fields!(out, "ocean.grid.z", grid.underlying_grid.z, 1)
     ice = sea_ice.model
     collect_fields!(out, "ice", merge(ice.velocities, (; h = ice.ice_thickness, ℵ = ice.ice_concentration)), 1)
     collect_fields!(out, "ice.dynamics", ice.dynamics, 3)   # auxiliaries (stresses) and external stresses
