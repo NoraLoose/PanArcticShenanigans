@@ -226,7 +226,9 @@ radiation_kw  = albedo == "constant" ? (;) :
     (; sea_ice_surface = SurfaceRadiationProperties(SeaIceAlbedo(sea_ice.model.ice_thickness, sea_ice.model.snow_thickness,
                                                                  exposed_surface_temperature), 1.0))
 radiation     = JRA55PrescribedRadiation(arch; jra55..., dir_kw..., radiation_kw...)
-land          = JRA55PrescribedLand(child.grid; jra55..., dir_kw...)
+# [test] land = false: no land, so no river or iceberg runoff (to test the split grid without the river routing)
+land          = get(get(config, "test", Dict{String, Any}()), "land", true) ?
+                JRA55PrescribedLand(child.grid; jra55..., dir_kw...) : nothing
 
 # Turbulent air–sea and air–ice fluxes. The defaults are NumericalEarth's: Monin–Obukhov similarity, over open water with
 # a constant Charnock parameter of 0.02 (15–30 % more wind stress than CORE above 4 m/s) and over sea ice with the same
