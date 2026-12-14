@@ -93,7 +93,7 @@ else
     bottom_kind in ("partial", "full") || error("[grid] bottom must be \"partial\" or \"full\", not \"$bottom_kind\"")
     Bottom = bottom_kind == "full" ? GridFittedBottom : PartialCellBottom
     grid = ImmersedBoundaryGrid(underlying_grid, Bottom(Array(interior(bottom_height, i₀+1:i₀+Nx, j₀+1:j₀+Ny, 1)));
-                                active_cells_map = true)
+                                active_cells_map = get(get(config, "test", Dict{String, Any}()), "active_cells_map", true))   # [test] active_cells_map = false: no map
     @info "Bathymetry: $bathymetry, $bottom_kind bottom cells"
 end
 

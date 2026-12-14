@@ -34,6 +34,7 @@ function stored_fields()
     collect_fields!(out, "ocean.transport", child.transport_velocities, 1)   # advecting velocities (z-star)
     collect_fields!(out, "ocean.free_surface", child.free_surface, 3)   # barotropic U, V, η and their filtered state
     collect_fields!(out, "ocean.G", child.timestepper.Gⁿ, 1)            # the tendencies of the last stage
+    collect_fields!(out, "ocean.pressure", child.pressure, 1)           # hydrostatic pressure anomaly
     grid = child.grid                                                   # static and z-star grid fields, halos included
     collect_fields!(out, "ocean.grid.bottom", grid.immersed_boundary, 1)
     collect_fields!(out, "ocean.grid.z", grid.underlying_grid.z, 1)
