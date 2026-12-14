@@ -31,6 +31,7 @@ function stored_fields()
     out = Dict{String, Any}()
     collect_fields!(out, "ocean", merge(child.velocities, child.tracers, (; η = child.free_surface.displacement)), 1)
     collect_fields!(out, "ocean.closure", child.closure_fields, 2)   # CATKE: κu, κc, κe, Jᵇ, Jʳ (also in the halos)
+    collect_fields!(out, "ocean.transport", child.transport_velocities, 1)   # advecting velocities (z-star)
     collect_fields!(out, "ocean.free_surface", child.free_surface, 3)   # barotropic U, V, η and their filtered state
     collect_fields!(out, "ocean.G", child.timestepper.Gⁿ, 1)            # the tendencies of the last stage
     grid = child.grid                                                   # static and z-star grid fields, halos included
@@ -68,11 +69,26 @@ function save_stored_fields(step)
     @info "[test] halo_steps: step $step, $(length(fields)) fields saved to $(file)"
 end
 
+# [test] halo_substeps = true: also save inside each RK stage of the first step, as steps 101, 102, ... (labels in the log)
+substep_saves = Ref(-1)   # -1: not saving
+function save_substep(model, label)
+    (model === child && substep_saves[] ≥ 0) || return nothing
+    substep_saves[] += 1
+    n = 100 + substep_saves[]
+    @info "[test] halo_substeps: $n = stage $(model.clock.stage), after $label"
+    save_stored_fields(n)
+    return nothing
+end
+halo_substeps = get(config["test"], "halo_substeps", false)
+halo_substeps && Base.include(Oceananigans.Models.HydrostaticFreeSurfaceModels, joinpath(@__DIR__, "halo_substeps.jl"))
+
 halo_steps = config["test"]["halo_steps"]
 Oceananigans.initialize!(simulation)   # computes the fluxes for the first step
 save_stored_fields(0)
 for step in 1:halo_steps
+    substep_saves[] = (step == 1 && halo_substeps) ? 0 : -1
     time_step!(simulation)
+    substep_saves[] = -1
     save_stored_fields(step)
 end
 isdefined(Main, :end_of_test) ? end_of_test() : exit()   # in a session (session.sh): end the request, keep Julia up
