@@ -231,6 +231,8 @@ radiation_kw  = albedo == "constant" ? (;) :
     (; sea_ice_surface = SurfaceRadiationProperties(SeaIceAlbedo(sea_ice.model.ice_thickness, sea_ice.model.snow_thickness,
                                                                  exposed_surface_temperature), 1.0))
 radiation     = JRA55PrescribedRadiation(arch; jra55..., dir_kw..., radiation_kw...)
+# River and iceberg mouths spread over every rank's cells within their footprint, as on one GPU (NumericalEarth)
+Base.include(NumericalEarth.Lands, joinpath(@__DIR__, "distributed_river_routing.jl"))
 # [test] land = false: no land, so no river or iceberg runoff (to test the split grid without the river routing)
 land          = get(get(config, "test", Dict{String, Any}()), "land", true) ?
                 JRA55PrescribedLand(child.grid; jra55..., dir_kw...) : nothing
