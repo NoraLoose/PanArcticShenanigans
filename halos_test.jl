@@ -12,6 +12,8 @@ using Oceananigans.DistributedComputations: all_reduce
 function collect_fields!(out, prefix, x, depth)
     if x isa Field
         out[prefix] = (Array(parent(x.data)), first.(axes(x.data)))
+    elseif x isa AbstractArray && ndims(x) == 3 && Base.has_offset_axes(x)   # grid arrays with halos (bottom height, z-star σ)
+        out[prefix] = (Array(parent(x)), first.(axes(x)))
     elseif depth > 0 && x isa Union{NamedTuple, Tuple}
         for (name, value) in pairs(x)
             collect_fields!(out, "$prefix.$name", value, depth - 1)
