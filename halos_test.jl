@@ -67,4 +67,4 @@ for step in 1:halo_steps
     time_step!(simulation)
     save_stored_fields(step)
 end
-exit()
+isdefined(Main, :end_of_test) ? end_of_test() : exit()   # in a session (session.sh): end the request, keep Julia up

@@ -27,4 +27,4 @@ ocean.output_writers[:ocean] = JLD2Writer(child, outputs; filename = ocean_outpu
       ", no sea ice, atmosphere or land"
 run!(ocean)
 @info "Ocean-only test done"
-exit()
+isdefined(Main, :end_of_test) ? end_of_test() : exit()   # in a session (session.sh): end the request, keep Julia up

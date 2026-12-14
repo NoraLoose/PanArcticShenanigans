@@ -5,3 +5,6 @@ test/work/
 test/work_real_data/
 *.cov
 lcov.info
+
+# Julia sessions kept up between tests (session.sh)
+session/
