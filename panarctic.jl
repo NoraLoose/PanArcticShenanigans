@@ -32,7 +32,7 @@ using Oceananigans.ImmersedBoundaries: immersed_inactive_node
 using Printf
 using ClimaSeaIce: IncrementalRemapping, snow_slab_thermodynamics, PrescribedTemperature
 using ClimaSeaIce.Rheologies: ElastoViscoPlasticRheology
-using ClimaSeaIce.SeaIceDynamics: SplitExplicitSolver
+using ClimaSeaIce.SeaIceDynamics: SplitExplicitSolver, SeaIceMomentumEquation
 using NumericalEarth.SeaIces: sea_ice_dynamics
 using NumericalEarth.Radiations: SeaIceAlbedo, SurfaceRadiationProperties
 using NumericalEarth.EarthSystemModels: reference_density, heat_capacity
@@ -137,6 +137,36 @@ dynamics = sea_ice_dynamics(child.grid, ocean; sea_ice_ocean_drag_coefficient = 
                             rheology = ElastoViscoPlasticRheology(; ice_compressive_strength, minimum_plastic_stress),
                             solver = SplitExplicitSolver(child.grid; substeps = evp_substeps))
 
+# The ice slides down the slope of the sea surface (−g∇η). [sea_ice] ocean_surface_tilt:
+#   "total"    NumericalEarth's: the ocean's η, which with [atmosphere] pressure = true includes the inverse-barometer
+#              response ηᴵᴮ = −(pₐ − ⟨pₐ⟩)/(ρ₀ g). The ice gets no atmospheric pressure gradient, so it feels +∇pₐ/ρ₀
+#              (~2e-6 m/s² for 20 hPa over 1000 km, a few % of the wind's push), toward high pressure
+#   "dynamic"  η − ηᴵᴮ: the slope that carries a pressure gradient in the water (the inverse barometer balances pₐ and
+#              moves nothing). The same as "total" when pressure = false (ηᴵᴮ = 0)
+ocean_surface_tilt = get(sea_ice_settings, "ocean_surface_tilt", "total")
+ocean_surface_tilt in ("total", "dynamic") ||
+    error("[sea_ice] ocean_surface_tilt must be \"total\" or \"dynamic\", not \"$ocean_surface_tilt\"")
+
+@inline dynamic_sea_level(i, j, k, grid, η, ηᴵᴮ) = @inbounds η[i, j, size(grid, 3) + 1] - ηᴵᴮ[i, j, 1]
+
+if ocean_surface_tilt == "dynamic"
+    inverse_barometers = [cb.parameters for cb in ocean.model.child_callbacks
+                          if cb.parameters isa NumericalEarth.NestedModels.InverseBarometer]
+    if isempty(inverse_barometers)
+        @warn "[sea_ice] ocean_surface_tilt = \"dynamic\": the ocean has no inverse-barometer sea level; using η"
+    else
+        ηᴵᴮ = only(inverse_barometers).sea_level
+        η_dynamic = Field(KernelFunctionOperation{Center, Center, Nothing}(dynamic_sea_level, child.grid,
+                                                                           child.free_surface.displacement, ηᴵᴮ))
+        # The same momentum equation with η − ηᴵᴮ as its surface height (recomputed by ClimaSeaIce every time step)
+        dynamics = SeaIceMomentumEquation(dynamics.coriolis, dynamics.rheology, dynamics.auxiliaries, dynamics.solver,
+                                          dynamics.free_drift, dynamics.external_momentum_stresses, dynamics.basal_stress,
+                                          (; η = η_dynamic, η₀ = η_dynamic, g = dynamics.free_surface.g),
+                                          dynamics.minimum_concentration, dynamics.minimum_mass)
+    end
+end
+@info "Sea ice: ocean surface tilt from $(ocean_surface_tilt == "dynamic" ? "η − ηᴵᴮ" : "η")"
+
 # NumericalEarth's default snow (sea_ice_simulation.jl), with another conductivity
 snow_kw = isnothing(snow_conductivity) ? (;) :
     (; snow_thermodynamics = snow_slab_thermodynamics(child.grid; conductivity = Float64(snow_conductivity),
@@ -150,20 +180,36 @@ sea_ice = nested_sea_ice_simulation(ocean, dataset; dates = (start_date, end_dat
                                     advection = IncrementalRemapping(), timestepper = :ForwardEuler,
                                     ice_salinity, dynamics, conductivity = Float64(ice_conductivity), snow_kw...)
 
-# Two LIM2 options (sea_ice_lim2.jl), off by default:
-#   [sea_ice] lead_closing_thickness       m: the thickness of new ice in the rule that closes leads on freezing (default:
-#                                          ClimaSeaIce's consolidation thickness, 0.05 m; LIM2's hiccrit 0.3 m)
+# Lead closing and the ice–ocean heat flux, off by default:
+#   [sea_ice] lead_closing = "climaseaice" ClimaSeaIce's rule, ∂t ℵ = (1 − ℵ)/h₀ ∂t 𝓋 on freezing with the cell's whole
+#                                          volume tendency (default); "open_water": Hibler's, only the ice formed in
+#                                          open water (frazil) closes leads, ∂t ℵ = (1 − ℵ) f(0)/h₀
+#                                          (sea_ice_open_water_leads.jl)
+#   [sea_ice] lead_closing_thickness       m: h₀, the thickness of new ice in that rule. Default: ClimaSeaIce's
+#                                          consolidation thickness, 0.05 m, with "climaseaice" (sea_ice_lim2.jl when
+#                                          set); 0.5 m (Hibler) with "open_water". LIM2: hiccrit 0.3 m (NEMO reference,
+#                                          IPSL ORCA2); ORCA-LIM 1.0 m
 #   [sea_ice] ice_ocean_heat_flux = "lim2" LIM2's bulk ice–ocean heat flux ρ c_p 0.006 u★ (T − T_f), u★ from the ice–ocean
 #                                          slip, instead of NumericalEarth's three-equation flux ("three_equation")
+lead_closing           = get(sea_ice_settings, "lead_closing", "climaseaice")
+lead_closing in ("climaseaice", "open_water") ||
+    error("[sea_ice] lead_closing must be \"climaseaice\" or \"open_water\", not \"$lead_closing\"")
 lead_closing_thickness = get(sea_ice_settings, "lead_closing_thickness", nothing)
 ice_ocean_heat_flux    = get(sea_ice_settings, "ice_ocean_heat_flux", "three_equation")
 ice_ocean_heat_flux in ("three_equation", "lim2") ||
     error("[sea_ice] ice_ocean_heat_flux must be \"three_equation\" or \"lim2\", not \"$ice_ocean_heat_flux\"")
-(!isnothing(lead_closing_thickness) || ice_ocean_heat_flux == "lim2") && include("sea_ice_lim2.jl")
+((lead_closing == "climaseaice" && !isnothing(lead_closing_thickness)) || ice_ocean_heat_flux == "lim2") &&
+    include("sea_ice_lim2.jl")
+lead_closing == "open_water" && include("sea_ice_open_water_leads.jl")
 
-if !isnothing(lead_closing_thickness)
+if lead_closing == "open_water"
+    h₀ = Float64(something(lead_closing_thickness, 0.5))
+    frazil_heat = Field{Center, Center, Nothing}(child.grid)   # filled from the interface (add_frazil_copy!, below)
+    sea_ice = with_open_water_lead_closing(sea_ice, h₀, frazil_heat)
+    @info "Lead closing: Hibler's, by open-water (frazil) growth only, new ice $h₀ m thick"
+elseif !isnothing(lead_closing_thickness)
     sea_ice = with_lead_closing_thickness(sea_ice, lead_closing_thickness)
-    @info "Lead closing: new ice $(lead_closing_thickness) m thick (consolidation thickness unchanged)"
+    @info "Lead closing: ClimaSeaIce's rule with new ice $(lead_closing_thickness) m thick (consolidation thickness unchanged)"
 end
 
 # nested_sea_ice_simulation sets the GLORYS NaN (land, open water) to zero. Also make the concentration lie in
@@ -250,6 +296,8 @@ coupled_model = EarthSystemModel(; ocean, sea_ice, land, atmosphere, radiation, 
 # ## Simulation
 
 simulation = Simulation(coupled_model; Δt, stop_time)
+
+lead_closing == "open_water" && add_frazil_copy!(simulation, coupled_model, frazil_heat)
 
 wall_time = Ref(time_ns())
 
@@ -355,5 +403,12 @@ simulation.output_writers[:checkpointer] = Checkpointer(coupled_model;
 # @allowscalar: Oceananigans restores the open-boundary radiation buffers with an element-wise copy into
 # GPU arrays (small boundary rows, so this is cheap).
 restart && CUDA.@allowscalar set!(simulation; checkpoint = :latest)
+
+# The sea-ice volume budget ([output] sea_ice_budget = true, sea_ice_budget.jl): a conservation check, written daily to
+# sea_ice_volume_budget.csv. Started here, after a restart has set the state.
+if get(output, "sea_ice_budget", false)
+    include("sea_ice_budget.jl")
+    add_sea_ice_budget!(simulation, sea_ice, output_dir; restart)
+end
 
 run!(simulation)
