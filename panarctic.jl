@@ -123,6 +123,8 @@ child = ocean.model.child   # the regional ocean model; ocean.model also holds t
 #   snow_conductivity = 0.31            W m⁻¹ K⁻¹ (0.22)
 #   albedo = "constant"                 0.7, or "ccsm3": NumericalEarth's SeaIceAlbedo (Briegleb et al. 2004), lower for
 #                                       melting ice and snow and for thin ice, closer to LIM2's state-dependent albedo
+#   conduction_factor = "none"          conduction through the mean snow and ice thickness, or "lim2": LIM2's sub-grid
+#                                       factor G(hₑ) (sea_ice_conduction_factor.jl) [LIM2 has it]
 ice_salinity               = get(sea_ice_settings, "ice_salinity", 4)
 ice_ocean_drag_coefficient = get(sea_ice_settings, "ice_ocean_drag_coefficient", 5.5e-3)
 ice_compressive_strength   = get(sea_ice_settings, "ice_compressive_strength", 27500)
@@ -132,6 +134,9 @@ ice_conductivity           = get(sea_ice_settings, "ice_conductivity", 2)
 snow_conductivity          = get(sea_ice_settings, "snow_conductivity", nothing)   # nothing: NumericalEarth's snow (0.31)
 albedo                     = get(sea_ice_settings, "albedo", "constant")
 albedo in ("constant", "ccsm3") || error("[sea_ice] albedo must be \"constant\" or \"ccsm3\", not \"$albedo\"")
+conduction_factor          = get(sea_ice_settings, "conduction_factor", "none")
+conduction_factor in ("none", "lim2") ||
+    error("[sea_ice] conduction_factor must be \"none\" or \"lim2\", not \"$conduction_factor\"")
 
 dynamics = sea_ice_dynamics(child.grid, ocean; sea_ice_ocean_drag_coefficient = ice_ocean_drag_coefficient,
                             rheology = ElastoViscoPlasticRheology(; ice_compressive_strength, minimum_plastic_stress),
@@ -167,10 +172,15 @@ if ocean_surface_tilt == "dynamic"
 end
 @info "Sea ice: ocean surface tilt from $(ocean_surface_tilt == "dynamic" ? "η − ηᴵᴮ" : "η")"
 
-# NumericalEarth's default snow (sea_ice_simulation.jl), with another conductivity
-snow_kw = isnothing(snow_conductivity) ? (;) :
-    (; snow_thermodynamics = snow_slab_thermodynamics(child.grid; conductivity = Float64(snow_conductivity),
-             top_heat_boundary_condition = PrescribedTemperature(Field{Center, Center, Nothing}(child.grid).data)))
+# NumericalEarth's default snow (sea_ice_simulation.jl), with another conductivity or LIM2's conduction factor
+conduction_factor == "lim2" && include("sea_ice_conduction_factor.jl")
+itd_shape = conduction_factor == "lim2" ? LIM2ConductionFactor() : nothing
+snow_kw = isnothing(snow_conductivity) && isnothing(itd_shape) ? (;) :
+    (; snow_thermodynamics = snow_slab_thermodynamics(child.grid; conductivity = Float64(something(snow_conductivity, 0.31)),
+             itd_shape, top_heat_boundary_condition = PrescribedTemperature(Field{Center, Center, Nothing}(child.grid).data)))
+conduction_kw = isnothing(itd_shape) ? (; conductivity = Float64(ice_conductivity)) :
+    (; internal_heat_flux = ConductiveFlux(; conductivity = Float64(ice_conductivity), itd_shape))
+conduction_factor == "lim2" && @info "Sea ice: LIM2's sub-grid conduction factor G(hₑ)"
 
 @info "Sea ice: salinity $ice_salinity, ice–ocean drag $ice_ocean_drag_coefficient, P* $ice_compressive_strength N/m², " *
       "minimum Δ $minimum_plastic_stress s⁻¹, EVP substeps $evp_substeps, conductivity $ice_conductivity W/m/K (ice), " *
@@ -178,7 +188,7 @@ snow_kw = isnothing(snow_conductivity) ? (;) :
 
 sea_ice = nested_sea_ice_simulation(ocean, dataset; dates = (start_date, end_date), dir_kw...,
                                     advection = IncrementalRemapping(), timestepper = :ForwardEuler,
-                                    ice_salinity, dynamics, conductivity = Float64(ice_conductivity), snow_kw...)
+                                    ice_salinity, dynamics, conduction_kw..., snow_kw...)
 
 # Lead closing and the ice–ocean heat flux, off by default:
 #   [sea_ice] lead_closing = "climaseaice" ClimaSeaIce's rule, ∂t ℵ = (1 − ℵ)/h₀ ∂t 𝓋 on freezing with the cell's whole

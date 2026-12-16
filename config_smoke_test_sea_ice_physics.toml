@@ -25,6 +25,7 @@ lead_closing = "open_water"       # Hibler: only open-water (frazil) growth clos
 lead_closing_thickness = 0.5      # h₀ (m): Hibler 0.5; LIM2 0.3 (NEMO reference, IPSL ORCA2); ORCA-LIM 1.0
 ice_ocean_heat_flux = "lim2"      # LIM2's bulk flux, u★ from the ice–ocean slip (sea_ice_lim2.jl)
 ocean_surface_tilt = "dynamic"    # the ice slides down η − ηᴵᴮ, not down the inverse barometer
+conduction_factor = "lim2"        # LIM2's sub-grid conduction factor (sea_ice_conduction_factor.jl)
 
 [time]
 start_date = 1993-01-01   # initial condition (GLORYS); the run starts at 00:00 on this date
