@@ -93,6 +93,8 @@ closure_name == "CATKE" && Base.include(Oceananigans.TurbulenceClosures.TKEBased
 Base.include(Oceananigans.Models.NonhydrostaticModels, joinpath(@__DIR__, "distributed_hydrostatic_pressure_halos.jl"))
 # ... and its local halos filled again after the momentum buffer recompute (asynchronous split grids only)
 Base.include(Oceananigans.Models.HydrostaticFreeSurfaceModels, joinpath(@__DIR__, "distributed_hydrostatic_pressure_buffer_halos.jl"))
+# The velocity halos read by the implicit bottom drag filled before each implicit step (Oceananigans#6182)
+include(joinpath(@__DIR__, "oceananigans_implicit_velocity_halos.jl"))
 
 Δt = config["time"]["dt_minutes"] * minutes
 time_discretization = AdaptiveVerticallyImplicitDiscretization(cfl=0.5)
