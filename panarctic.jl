@@ -231,6 +231,8 @@ radiation_kw  = albedo == "constant" ? (;) :
     (; sea_ice_surface = SurfaceRadiationProperties(SeaIceAlbedo(sea_ice.model.ice_thickness, sea_ice.model.snow_thickness,
                                                                  exposed_surface_temperature), 1.0))
 radiation     = JRA55PrescribedRadiation(arch; jra55..., dir_kw..., radiation_kw...)
+# Halos filled after the start-up changes to the ocean temperature and before the first fluxes (NumericalEarth#792)
+include(joinpath(@__DIR__, "numericalearth_startup_halos.jl"))
 # River and iceberg mouths spread over every rank's cells within their footprint, as on one GPU (NumericalEarth)
 Base.include(NumericalEarth.Lands, joinpath(@__DIR__, "distributed_river_routing.jl"))
 # [test] land = false: no land, so no river or iceberg runoff (to test the split grid without the river routing)
