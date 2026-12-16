@@ -143,3 +143,37 @@ function pin_barotropic_face!(pin::DistributedNetInflowPin)
     pin.shift!(pin.shift_args..., shift)
     return nothing
 end
+
+# After the barotropic step, step_free_surface! starts an asynchronous halo fill of (U, V) and then re-pins the faces,
+# halo columns included. The pending exchange is unpacked later (synchronize_communication!, from the next step's
+# wait_free_surface_communication! and the buffer recompute), which puts back the owners' values from before the pin in
+# the halo columns at the seams of the open sides: 1 and 2 GPUs then differ there (2026-12-16, 2hW: η 4e-3, u, v 3e-3 to
+# 6e-3 at (34–35, 1) from the first output, with follow_glorys_volume = true; exactly 0 without it, 2hR). Here the pin is
+# followed by a synchronous exchange of the communicated sides only (no open-side refill, which would undo the pin), so
+# the halos hold the owners' pinned columns and a later unpack of the same buffers changes nothing.
+# CliMA/Oceananigans.jl#6307 (aklocker42, open) fixes the same thing upstream (synchronize before the shift, and unpack
+# each asynchronous fill once): remove this file once a release with #6307 reaches PanArctic.
+
+using Oceananigans.BoundaryConditions: FieldBoundaryConditions as _FieldBoundaryConditions, PBC as _PBC, DCBC as _DCBC,
+                                       fill_halo_regions! as _fill_halo_regions!
+using Oceananigans.Fields: Field as _Field, location as _location
+
+function fill_connected_halos!(field)
+    bcs = field.boundary_conditions
+    connected(bc) = bc isa Union{_PBC, _DCBC} ? bc : nothing
+    connected_bcs = _FieldBoundaryConditions(connected(bcs.west), connected(bcs.east),
+                                             connected(bcs.south), connected(bcs.north), nothing, nothing, nothing)
+    LX, LY, LZ = _location(field)
+    connected_field = _Field{LX, LY, LZ}(field.grid, field.data, connected_bcs, field.indices,
+                                         field.operand, field.status, field.communication_buffers)
+    _fill_halo_regions!(connected_field)   # waits for the pending asynchronous fill, then exchanges synchronously
+    return nothing
+end
+
+function enforce_barotropic_transport_targets!(arch::Distributed, grid, U, V, targets)
+    isnothing(targets) && return nothing
+    pin_barotropic_faces!(configure_face_pins(arch, grid, U, V, targets))
+    fill_connected_halos!(U)
+    fill_connected_halos!(V)
+    return nothing
+end
