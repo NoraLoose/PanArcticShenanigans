@@ -25,8 +25,7 @@ include("date_ticks.jl")   # absolute dates on the time axes
 using Printf
 
 # A run's file `name`_<set>.jld2 in its diagnostics folder (as read_run), which may be missing
-sea_ice_run_file(c, name, set) = joinpath(isempty(get(paths, "diagnostics_dir", "")) ? paths["output_dir"] : paths["diagnostics_dir"],
-                                  get(c, "experiment", ""), "$(name)_$(lowercase(set)).jld2")
+sea_ice_run_file(c, name, set) = joinpath(run_folder(c), "$(name)_$(lowercase(set)).jld2")
 
 sea_ice_mean(x) = (f = filter(isfinite, x); isempty(f) ? NaN : sum(f) / length(f))
 
