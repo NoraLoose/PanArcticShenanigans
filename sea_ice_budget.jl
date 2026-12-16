@@ -13,6 +13,7 @@
 # Needs IncrementalRemapping (the face transports); the sums are over the interior, on the device.
 
 using Oceananigans.Operators: Azᶜᶜᶜ
+using Oceananigans.Fields: ConstantField
 
 mutable struct SeaIceVolumeBudget{A}
     area       :: A        # cell areas on the device (Nx × Ny)
@@ -60,10 +61,12 @@ function add_sea_ice_budget!(simulation, sea_ice, output_dir; restart = false)
     end
     @info @sprintf("Sea-ice volume budget: %.1f km³ at the start, written daily to %s", budget.initial / 1e9, file)
 
+    # The ice density: a ConstantField by default (no interior), else a field
+    ρ = model.sea_ice_density isa ConstantField ? model.sea_ice_density.constant : interior(model.sea_ice_density, :, :, 1)
+
     function step_budget!(sim)
         V = sea_ice_volume(budget, model)
         Δt = sim.Δt
-        ρ = interior(model.sea_ice_density, :, :, 1)
         m = interior(model.mass_fluxes.thermodynamics.ice, :, :, 1)
         thermo = Float64(sum(m ./ ρ .* budget.area)) * Δt
         boundary = boundary_inflow(model)
