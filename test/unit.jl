@@ -17,6 +17,7 @@ include("../diagnostics/ocean_content.jl")
 include("../diagnostics/ts_profiles.jl")
 include("../diagnostics/sea_ice.jl")
 include("../diagnostics/atlantic_water.jl")
+include("../diagnostics/circulation.jl")
 include("../validation/glorys.jl")   # level_interfaces
 include("../validation/udash.jl")
 include("../validation/noaa_cdr.jl")
@@ -254,6 +255,32 @@ end
     @test atlantic_water_file_settings(reference_density = 1000).reference_density == 1000.0
     @test atmosphere_forcing == "jra55"
     @test basename(free_surface_output_file) == "arctic_free_surface.jld2"
+end
+
+@testset "Circulation in layers" begin
+    # A cell from 40 to 60 m: 10 m of it in 0–50 m, 10 m in 50–200 m, none below 500 m, all of it in 0–∞
+    @test layer_overlap(40, 60, 0, 50) == 10 && layer_overlap(40, 60, 50, 200) == 10
+    @test layer_overlap(40, 60, 500, Inf) == 0 && layer_overlap(40, 60, 0, Inf) == 20
+
+    # A longitude-latitude grid: i points east (inside; at the first and last columns the one-sided difference is off
+    # by a fraction of a degree, less than a cell)
+    λ = [lon for lon in -10.0:1.0:10.0, lat in 60.0:1.0:70.0]
+    φ = [lat for lon in -10.0:1.0:10.0, lat in 60.0:1.0:70.0]
+    @test all(abs(grid_angle(λ, φ, i, j)) < 1e-12 for i in 2:size(λ, 1)-1, j in axes(λ, 2))
+    @test abs(grid_angle(λ, φ, 1, 1)) < deg2rad(1)
+    # The same points with i and j swapped: i points north (90°), so j points west
+    θ = grid_angle(permutedims(λ), permutedims(φ), 5, 3)
+    @test θ ≈ π / 2
+    u, v = to_grid_directions(1.0, 0.0, θ)   # an eastward flow: along −j
+    @test abs(u) < 1e-12 && v ≈ -1
+    u, v = to_grid_directions(0.0, 2.0, θ)   # a northward flow: along +i
+    @test u ≈ 2 && abs(v) < 1e-12
+
+    # Direction agreement: the same directions (any speeds) 1, opposite −1, at right angles 0
+    a = [1.0, 2.0]
+    @test direction_agreement([1.0, 0.0], [0.0, 3.0], [2.0, 0.0], [0.0, 1.0], a) ≈ 1
+    @test direction_agreement([-1.0, 0.0], [0.0, -3.0], [2.0, 0.0], [0.0, 1.0], a) ≈ -1
+    @test abs(direction_agreement([0.0, 1.0], [1.0, 0.0], [1.0, 0.0], [0.0, 1.0], a)) < 1e-12
 end
 
 @testset "UDASH levels" begin
