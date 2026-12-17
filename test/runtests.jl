@@ -182,8 +182,8 @@ in_process = ("PANARCTIC_IN_PROCESS" => "true",)   # compare_with_validation.jl:
                     "--variables", "temperature,free_surface", "--dry-run")
     end
     @testset "Mean circulation in layers" begin
-        # Stops before reading when GLORYS's u, v files are missing; runs once they are there
-        @test !julia("analysis/circulation_maps.jl", config("ci"))
+        # GLORYS's u, v files of the days (the GLORYS transports of compare_with_validation.jl may already have read
+        # them from the domain-wide files: no test that the script stops without them)
         @test julia("analysis/download_glorys.jl", "--from", "2005-09-05", "--to", "2005-09-06",
                     "--variables", "u_velocity,v_velocity")
         @test julia("analysis/circulation_maps.jl", config("ci"))
@@ -201,6 +201,33 @@ in_process = ("PANARCTIC_IN_PROCESS" => "true",)   # compare_with_validation.jl:
         # Only the Pacific side (Bering Strait to Baffin Bay), its own files
         @test julia("analysis/circulation_maps.jl", config("ci"), "--zoom", "pacific")
         @test isfile(joinpath(figures("ci"), "$(name)_pacific_surface.png"))
+    end
+    @testset "Gateways: Bering, Fram, the Arctic's budget" begin
+        # After compare_with_validation.jl (GLORYS's gateway transports) and the domain-wide free surface above
+        days = "2005-09-05_2005-09-06"
+        @test julia("analysis/bering_head.jl", config("ci"))
+        @test isfile(joinpath(output("ci"), "bering_head_$days.md")) && isfile(joinpath(figures("ci"), "bering_head_$days.png"))
+        @test julia("analysis/bering_geometry.jl", config("ci"))
+        @test isfile(joinpath(output("ci"), "bering_geometry.md")) && isfile(joinpath(figures("ci"), "bering_geometry.png"))
+        @test julia("analysis/fram_section.jl", config("ci"), "--every", "1")
+        @test isfile(joinpath(output("ci"), "fram_section_$days.md")) && isfile(joinpath(figures("ci"), "fram_section_$days.png"))
+        # Channels narrower than the 100 km grid (the Archipelago's) are taken as closed, not an error
+        @test julia("analysis/arctic_budget.jl", config("ci"), "--every", "1")
+        jldopen(joinpath(output("ci"), "arctic_budget_$days.jld2")) do file
+            @test all(isfinite, file["model/fram_strait/total"])
+        end
+        @test isfile(joinpath(figures("ci"), "arctic_budget_$days.png"))
+    end
+    @testset "Archipelago, Atlantic inflow, sea-floor gridding" begin
+        @test julia("analysis/archipelago.jl", config("ci"))
+        @test isfile(joinpath(output("ci"), "archipelago.md")) && isfile(joinpath(figures("ci"), "archipelago.png"))
+        @test julia("analysis/atlantic_inflow.jl", config("ci"))
+        @test isfile(joinpath(output("ci"), "atlantic_inflow.md")) && isfile(joinpath(figures("ci"), "atlantic_inflow.png"))
+        # One coarse grid and GLORYS's sea floor only (the synthetic data have no GEBCO)
+        @test julia("analysis/bathymetry_gridding.jl", config("ci"), "--grids", "100:10", "--sources", "GLORYS")
+        @test isfile(joinpath(output("ci"), "bathymetry_gridding.md"))
+        @test isfile(joinpath(figures("ci"), "bathymetry_gridding_maps.png"))
+        # channel_ice.jl needs the channels open on the grid (Nares, Lancaster: ≲ 15 km); not run at 100 km
     end
 end
 
