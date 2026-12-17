@@ -16,10 +16,13 @@ bottom           = "full"
 vertical_mixing_closure = "NEMO"       # #65's options, each at its non-default value (ci.toml has the defaults)
 nemo_parameters         = "glorys12"
 air_sea_fluxes          = "core"
+bottom_drag_coefficient = 1e-3
+momentum_minimum_buffer_upwind_order = 3
 
 [sea_ice]
 air_ice_fluxes               = "core"
 air_ice_transfer_coefficient = 1.4e-3
+air_ice_momentum_transfer_coefficient = 1.2e-3
 ice_salinity                 = 6
 ice_ocean_drag_coefficient   = 5e-3
 ice_compressive_strength     = 20000
