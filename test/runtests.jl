@@ -181,6 +181,27 @@ in_process = ("PANARCTIC_IN_PROCESS" => "true",)   # compare_with_validation.jl:
         @test julia("analysis/download_glorys.jl", "--from", "2005-09-05", "--to", "2005-09-06",
                     "--variables", "temperature,free_surface", "--dry-run")
     end
+    @testset "Mean circulation in layers" begin
+        # Stops before reading when GLORYS's u, v files are missing; runs once they are there
+        @test !julia("analysis/circulation_maps.jl", config("ci"))
+        @test julia("analysis/download_glorys.jl", "--from", "2005-09-05", "--to", "2005-09-06",
+                    "--variables", "u_velocity,v_velocity")
+        @test julia("analysis/circulation_maps.jl", config("ci"))
+        name = "circulation_2005-09-05_2005-09-06"
+        @test isfile(joinpath(output("ci"), "$name.md"))
+        jldopen(joinpath(output("ci"), "$name.jld2")) do file
+            for layer in ("surface", "pacific", "atlantic", "deep"), source in ("model", "glorys")
+                u = file["layers/$layer/$source/u"]
+                @test any(isfinite, u)
+            end
+        end
+        for layer in ("surface", "pacific", "atlantic", "deep")
+            @test isfile(joinpath(figures("ci"), "$(name)_$(layer).png"))
+        end
+        # Only the Pacific side (Bering Strait to Baffin Bay), its own files
+        @test julia("analysis/circulation_maps.jl", config("ci"), "--zoom", "pacific")
+        @test isfile(joinpath(figures("ci"), "$(name)_pacific_surface.png"))
+    end
 end
 
 "validation_runs" in groups && @testset "Validation of two runs together" begin

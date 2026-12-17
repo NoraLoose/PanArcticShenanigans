@@ -79,6 +79,12 @@ julia +1.13 --project=. analysis/compare_with_validation.jl [config.toml]
 
 See [validation/README.md](validation/README.md) for the datasets, regions and figures. The datasets go to `validation_dir` (in `paths.toml`); the shared settings are in [`validation.toml`](validation.toml).
 
+The mean circulation in four layers (0–50, 50–200, 200–500 m and below), model against GLORYS over a period, shows the pathways rather than only the gateway transports: maps per layer and a report per region (speeds, and how well the directions agree). It needs GLORYS's daily u, v (`analysis/download_glorys.jl --variables u_velocity,v_velocity`):
+
+```bash
+julia +1.13 --project=. analysis/circulation_maps.jl [config.toml] [--from yyyy-mm-dd] [--to yyyy-mm-dd] [--zoom pacific]
+```
+
 ## Figures and movies
 
 Plotting is separate from the model run. There is one script per figure or movie; each takes the same config file as `panarctic.jl` and writes to `figure_dir/<experiment>/` (default `figures/test/`), separate from the model output:
