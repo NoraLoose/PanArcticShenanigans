@@ -202,6 +202,22 @@ in_process = ("PANARCTIC_IN_PROCESS" => "true",)   # compare_with_validation.jl:
         @test julia("analysis/circulation_maps.jl", config("ci"), "--zoom", "pacific")
         @test isfile(joinpath(figures("ci"), "$(name)_pacific_surface.png"))
     end
+    @testset "Gateways: Bering, Fram, the Arctic's budget" begin
+        # After compare_with_validation.jl (GLORYS's gateway transports) and the domain-wide free surface above
+        days = "2005-09-05_2005-09-06"
+        @test julia("analysis/bering_head.jl", config("ci"))
+        @test isfile(joinpath(output("ci"), "bering_head_$days.md")) && isfile(joinpath(figures("ci"), "bering_head_$days.png"))
+        @test julia("analysis/bering_geometry.jl", config("ci"))
+        @test isfile(joinpath(output("ci"), "bering_geometry.md")) && isfile(joinpath(figures("ci"), "bering_geometry.png"))
+        @test julia("analysis/fram_section.jl", config("ci"), "--every", "1")
+        @test isfile(joinpath(output("ci"), "fram_section_$days.md")) && isfile(joinpath(figures("ci"), "fram_section_$days.png"))
+        # Channels narrower than the 100 km grid (the Archipelago's) are taken as closed, not an error
+        @test julia("analysis/arctic_budget.jl", config("ci"), "--every", "1")
+        jldopen(joinpath(output("ci"), "arctic_budget_$days.jld2")) do file
+            @test all(isfinite, file["model/fram_strait/total"])
+        end
+        @test isfile(joinpath(figures("ci"), "arctic_budget_$days.png"))
+    end
 end
 
 "validation_runs" in groups && @testset "Validation of two runs together" begin

@@ -83,6 +83,15 @@ The mean circulation in four layers (0–50, 50–200, 200–500 m and below), m
 julia +1.13 --project=. analysis/circulation_maps.jl [config.toml] [--from yyyy-mm-dd] [--to yyyy-mm-dd] [--zoom pacific]
 ```
 
+Four analyses look at the gateways more closely, each model against GLORYS (`--from`, `--to` for the period; `--output-dir` to read a run's own folder):
+
+```bash
+julia +1.13 --project=. analysis/bering_head.jl     [config.toml]   # the sea-level difference across Bering Strait, which drives its inflow
+julia +1.13 --project=. analysis/bering_geometry.jl [config.toml]   # the sea floor in and around the strait: width, area, depth
+julia +1.13 --project=. analysis/fram_section.jl    [config.toml]   # T, S and velocity across Fram Strait, and where the freshwater transport differs
+julia +1.13 --project=. analysis/arctic_budget.jl   [config.toml]   # the Arctic's volume budget through its gateways and the Archipelago's channels
+```
+
 ## Figures and movies
 
 Plotting is separate from the model run. There is one script per figure or movie; each takes the same config file as `panarctic.jl` and writes to `figure_dir/<experiment>/` (default `figures/test/`), separate from the model output:
