@@ -92,6 +92,15 @@ julia +1.13 --project=. analysis/fram_section.jl    [config.toml]   # T, S and v
 julia +1.13 --project=. analysis/arctic_budget.jl   [config.toml]   # the Arctic's volume budget through its gateways and the Archipelago's channels
 ```
 
+Four more follow the Archipelago and the Atlantic Water:
+
+```bash
+julia +1.13 --project=. analysis/archipelago.jl         [config.toml]   # the Archipelago's channels and the sea-level head across them
+julia +1.13 --project=. analysis/channel_ice.jl         [config.toml]   # sea ice and ice–ocean stress in Nares, Lancaster and Davis (needs a grid that resolves the channels)
+julia +1.13 --project=. analysis/atlantic_inflow.jl     [config.toml]   # inflow and outflow temperature and salinity along the Atlantic Water path
+julia +1.13 --project=. analysis/bathymetry_gridding.jl [config.toml]   # the sea floor around Bering Strait on several model grids, from GEBCO and GLORYS (--grids, --sources)
+```
+
 ## Figures and movies
 
 Plotting is separate from the model run. There is one script per figure or movie; each takes the same config file as `panarctic.jl` and writes to `figure_dir/<experiment>/` (default `figures/test/`), separate from the model output:

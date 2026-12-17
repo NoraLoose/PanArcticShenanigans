@@ -218,6 +218,17 @@ in_process = ("PANARCTIC_IN_PROCESS" => "true",)   # compare_with_validation.jl:
         end
         @test isfile(joinpath(figures("ci"), "arctic_budget_$days.png"))
     end
+    @testset "Archipelago, Atlantic inflow, sea-floor gridding" begin
+        @test julia("analysis/archipelago.jl", config("ci"))
+        @test isfile(joinpath(output("ci"), "archipelago.md")) && isfile(joinpath(figures("ci"), "archipelago.png"))
+        @test julia("analysis/atlantic_inflow.jl", config("ci"))
+        @test isfile(joinpath(output("ci"), "atlantic_inflow.md")) && isfile(joinpath(figures("ci"), "atlantic_inflow.png"))
+        # One coarse grid and GLORYS's sea floor only (the synthetic data have no GEBCO)
+        @test julia("analysis/bathymetry_gridding.jl", config("ci"), "--grids", "100:10", "--sources", "GLORYS")
+        @test isfile(joinpath(output("ci"), "bathymetry_gridding.md"))
+        @test isfile(joinpath(figures("ci"), "bathymetry_gridding_maps.png"))
+        # channel_ice.jl needs the channels open on the grid (Nares, Lancaster: ≲ 15 km); not run at 100 km
+    end
 end
 
 "validation_runs" in groups && @testset "Validation of two runs together" begin
