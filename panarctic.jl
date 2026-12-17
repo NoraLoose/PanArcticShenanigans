@@ -152,6 +152,8 @@ ocean_surface_tilt = get(sea_ice_settings, "ocean_surface_tilt", "total")
 ocean_surface_tilt in ("total", "dynamic") ||
     error("[sea_ice] ocean_surface_tilt must be \"total\" or \"dynamic\", not \"$ocean_surface_tilt\"")
 
+# η and ηᴵᴮ enter as their data arrays: as Fields, η's location (Center, Center, Face) with its one level Nz + 1 has no
+# index intersection with the two-dimensional result (MethodError in restrict_index_on_location, 16 Dec)
 @inline dynamic_sea_level(i, j, k, grid, η, ηᴵᴮ) = @inbounds η[i, j, size(grid, 3) + 1] - ηᴵᴮ[i, j, 1]
 
 if ocean_surface_tilt == "dynamic"
@@ -162,7 +164,7 @@ if ocean_surface_tilt == "dynamic"
     else
         ηᴵᴮ = only(inverse_barometers).sea_level
         η_dynamic = Field(KernelFunctionOperation{Center, Center, Nothing}(dynamic_sea_level, child.grid,
-                                                                           child.free_surface.displacement, ηᴵᴮ))
+                                                                           child.free_surface.displacement.data, ηᴵᴮ.data))
         # The same momentum equation with η − ηᴵᴮ as its surface height (recomputed by ClimaSeaIce every time step)
         dynamics = SeaIceMomentumEquation(dynamics.coriolis, dynamics.rheology, dynamics.auxiliaries, dynamics.solver,
                                           dynamics.free_drift, dynamics.external_momentum_stresses, dynamics.basal_stress,
