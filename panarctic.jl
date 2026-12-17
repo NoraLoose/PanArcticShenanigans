@@ -28,7 +28,8 @@ cp(joinpath(@__DIR__, "sections.toml"), joinpath(output_dir, "sections.toml"); f
 @info "Experiment \"$experiment\": output in $output_dir, config, folders and sections copied to $output_dir"
 
 using Oceananigans.BoundaryConditions: ObliqueRadiation, TracerReservoir
-using Oceananigans.ImmersedBoundaries: immersed_inactive_node
+using Oceananigans.ImmersedBoundaries: immersed_inactive_node, mask_immersed_field_xy!
+using Oceananigans.Operators: Azᶜᶜᶜ
 using Printf
 using ClimaSeaIce: IncrementalRemapping, snow_slab_thermodynamics, PrescribedTemperature
 using ClimaSeaIce.Rheologies: ElastoViscoPlasticRheology
@@ -235,6 +236,20 @@ no_ice = (h .== 0) .| (ℵ .== 0)
 h[no_ice] .= 0
 ℵ[no_ice] .= 0
 set!(sea_ice.model, h = h, ℵ = ℵ)
+
+# GLORYS's ice also lands on cells that are land on the model's grid (the inpainted fill, coasts that differ). ClimaSeaIce
+# zeroes it in its first update_state!, during the first step, so it left the ice budget as a one-off residual. Remove
+# it here with the same masking, and say how much there was.
+panarctic_cpu_ice_grid = on_architecture(CPU(), sea_ice.model.grid)
+panarctic_ice_cell_area = [Azᶜᶜᶜ(i, j, Nz, panarctic_cpu_ice_grid) for i in 1:Nx, j in 1:Ny]
+panarctic_initial_ice_volume() = sum(Array(interior(sea_ice.model.ice_thickness, :, :, 1)) .*
+                                     Array(interior(sea_ice.model.ice_concentration, :, :, 1)) .* panarctic_ice_cell_area)
+panarctic_ice_volume_with_land = panarctic_initial_ice_volume()
+for ice_field in (sea_ice.model.ice_thickness, sea_ice.model.ice_concentration, sea_ice.model.snow_thickness)
+    mask_immersed_field_xy!(ice_field, k = Nz)
+end
+@info @sprintf("Initial sea ice: %.1f km³; %.2f km³ of it on land cells, removed", panarctic_initial_ice_volume() / 1e9,
+               (panarctic_ice_volume_with_land - panarctic_initial_ice_volume()) / 1e9)
 
 # Warn about unstable stratification (N² < -1e-6 s⁻² between wet cells) in the initial state.
 
