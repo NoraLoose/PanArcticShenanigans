@@ -27,6 +27,7 @@
 
 include("../config.jl")
 include("../validation_config.jl")   # command_line_option
+include("../domain.jl")              # φ_south: GLORYS's domain-wide files (validation/glorys.jl)
 include("../transports.jl")          # section_waypoints, section_faces, open_face, reference_values
 include("../validation/glorys.jl")   # glorys_section_grid, glorys_section_fields, glorys_transport_dir
 

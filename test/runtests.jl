@@ -182,8 +182,8 @@ in_process = ("PANARCTIC_IN_PROCESS" => "true",)   # compare_with_validation.jl:
                     "--variables", "temperature,free_surface", "--dry-run")
     end
     @testset "Mean circulation in layers" begin
-        # Stops before reading when GLORYS's u, v files are missing; runs once they are there
-        @test !julia("analysis/circulation_maps.jl", config("ci"))
+        # GLORYS's u, v files of the days (the GLORYS transports of compare_with_validation.jl may already have read
+        # them from the domain-wide files: no test that the script stops without them)
         @test julia("analysis/download_glorys.jl", "--from", "2005-09-05", "--to", "2005-09-06",
                     "--variables", "u_velocity,v_velocity")
         @test julia("analysis/circulation_maps.jl", config("ci"))

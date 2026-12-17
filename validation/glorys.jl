@@ -33,7 +33,12 @@ end
 function read_glorys(name, dataset, region; date = nothing)
     metadatum(file_region) = isnothing(date) ? Metadatum(name; dataset, region = file_region, dir = glorys_dir) :
                                                Metadatum(name; dataset, date, region = file_region, dir = glorys_dir)
-    own_files = isfile(metadata_path(Metadatum(:depth; dataset = GLORYSStatic(), region, dir = glorys_dir)))
+    # The domain-wide region itself is always cut out of the domain-wide file: its static file is that file's, so
+    # testing for it would read the whole file once it is there and only the cut before (deptho and a variable would
+    # then differ by the rows outside `region`)
+    domain = glorys_domain_region()
+    whole_domain = region.longitude == domain.longitude && region.latitude == domain.latitude
+    own_files = !whole_domain && isfile(metadata_path(Metadatum(:depth; dataset = GLORYSStatic(), region, dir = glorys_dir)))
     path = Downloads.download(metadatum(own_files ? region : glorys_domain_region()))
     ds   = Dataset(path)
     var  = ds[GLORYS_dataset_variable_names[name]]

@@ -31,6 +31,7 @@
 
 include("../config.jl")
 include("../validation_config.jl")
+include("../domain.jl")              # φ_south: GLORYS's domain-wide files (validation/glorys.jl)
 include("../transports.jl")
 include("../validation/glorys.jl")
 
