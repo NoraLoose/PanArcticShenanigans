@@ -25,7 +25,9 @@ struct LIM2ConductionFactor{FT}
     ε :: FT   # m: below hₑ = e ε / 2, G = 1
 end
 
-LIM2ConductionFactor(FT = Float64; ε = 0.1) = LIM2ConductionFactor(convert(FT, ε))
+# FT::DataType: an untyped positional argument would replace the default constructor LIM2ConductionFactor(ε), and the
+# call below would recurse forever
+LIM2ConductionFactor(FT::DataType = Float64; ε = 0.1) = LIM2ConductionFactor(convert(FT, ε))
 
 const LIM2ConductiveFlux = ConductiveFlux{<:Any, <:LIM2ConductionFactor}
 
