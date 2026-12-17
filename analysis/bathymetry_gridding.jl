@@ -228,8 +228,11 @@ function bgr_read_gebco()
     @info @sprintf("GEBCO from %s: %d × %d points", path, length(is), length(js))
     return (; lon = lon[is], lat = lat[js], data = max.(-z, 0.0))
 end
-bgr_gebco = bgr_read_gebco()
-bgr_native = Dict("GEBCO2026" => bgr_gebco, "GLORYS" => bgr_glorys)
+# GEBCO (a 15″ global file) only when it is a --sources or the run's own sea floor; GLORYS is always the reference
+bgr_native = Dict("GLORYS" => bgr_glorys)
+if "GEBCO2026" in bgr_sources || get(config["grid"], "bathymetry", "GEBCO2026") == "GEBCO2026"
+    bgr_native["GEBCO2026"] = bgr_read_gebco()
+end
 
 #####
 ##### Grids and their bathymetry
@@ -350,7 +353,7 @@ for (n, s) in enumerate(bgr_sections_paths)
     println(bgr_report, "| | wet width (km) | ∫h dy (km²) | ∫h^(3/2) dy | mean (m) | deepest (m) | first wet (km) | last wet (km) | faces: width, ∫h dy, ∫h^(3/2) dy | faces / GLORYS ∫h^(3/2) |")
     println(bgr_report, "|---|---|---|---|---|---|---|---|---|---|")
     glorys_conductance = bgr_profile_measures(bgr_native_profiles["GLORYS"][n], s.distances).conductance
-    for source in ("GEBCO2026", "GLORYS")
+    for source in filter(in(keys(bgr_native)), ("GEBCO2026", "GLORYS"))
         m = bgr_profile_measures(bgr_native_profiles[source][n], s.distances)
         println(bgr_report, @sprintf("| native %s | %.0f | %.2f | %.0f | %.1f | %.0f | %.0f | %.0f | | |", source,
                                      m.width, m.area, m.conductance, m.mean, m.deepest, m.first_wet, m.last_wet))
@@ -426,7 +429,8 @@ Label(bgr_profiles[0, 1:length(bgr_sources)], "Depth along the sections: gridded
 for (n, s) in enumerate(bgr_sections_paths), (c, source) in enumerate(bgr_sources)
     ax = Axis(bgr_profiles[n, c]; title = "$(s.section): $source on the model grids", xlabel = "distance along the section (km)",
               ylabel = "depth (m)", yreversed = true)
-    lines!(ax, s.distances, bgr_native_profiles["GEBCO2026"][n]; color = (:grey, 0.7), linewidth = 1, label = "GEBCO native")
+    haskey(bgr_native_profiles, "GEBCO2026") &&
+        lines!(ax, s.distances, bgr_native_profiles["GEBCO2026"][n]; color = (:grey, 0.7), linewidth = 1, label = "GEBCO native")
     lines!(ax, s.distances, bgr_native_profiles["GLORYS"][n]; color = :black, linestyle = :dash, label = "GLORYS native")
     for (k, r) in enumerate(filter(r -> r.source == source, bgr_results))
         lines!(ax, s.distances, r.sections[n].depths; color = bgr_colors[mod1(k, length(bgr_colors))], linewidth = 1.5,
