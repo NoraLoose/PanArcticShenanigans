@@ -203,6 +203,10 @@ Oceananigans.restore_prognostic_state!(::GradientLimitedClosureFields, ::Nothing
 nemo_column_kernel_parameters(::Symbol, grid) = :xy
 nemo_column_kernel_parameters(::KernelParameters{S, O}, grid) where {S, O} = KernelParameters(S[1:2], O[1:2])
 
+# On a split grid the buffer columns next to a rank seam come as a tuple of KernelParameters (one per seam side,
+# e.g. KernelParameters((3, Ny, Nz), (Nx - 3, 0, 0))); launch! runs each, so the column kernels take each one's columns
+nemo_column_kernel_parameters(parameters::Tuple, grid) = map(p -> nemo_column_kernel_parameters(p, grid), parameters)
+
 # On an immersed grid with an active-cells map, the diffusivity kernel gets the map itself (a list of (i, j, k) for
 # the active cells of horizontally_extended_interior_kernel_parameters: interior plus one cell around it). The column
 # kernels then cover that whole horizontal range, i = 0:Nx+1 and j = 0:Ny+1 (1:N in a Flat direction); fully
