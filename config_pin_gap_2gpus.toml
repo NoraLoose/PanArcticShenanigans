@@ -1,0 +1,75 @@
+# Patch 307 (multi-GPU roadmap, Day 1): the 1 vs 2 GPU check after the pin gap is closed. NumericalEarth's
+# fjp/net-inflow-glorys now has the exterior net-inflow shift on seam halo columns (93d303e, patch 306), so the run-time
+# override 280 is no longer needed: do NOT include 280's file in the session. This file and config_pin_gap_1gpu.toml differ only
+# in `experiment` and `[parallel] partition`.
+#
+# Physics: the branch defaults (CATKE, similarity fluxes), as in the 17 Dec pair that passed with 280, so that the
+# only change is where the seam fix comes from. This is a split-grid correctness test, not a physics run; the reference
+# physics comes across in Day 2 of the roadmap.
+# Grid and dates: 100 km, 1993-01-01 to 1993-01-04 (3 days, the smoke test's GLORYS and JRA55 files). The monitor and
+# the online transports are off in both (a split run switches them off anyway, so the pair stays identical).
+#
+# Prediction / acceptance: compare_split.jl output/pin_gap_1gpu output/pin_gap_2gpus gives T, S, η, h, ℵ identical
+# (difference 0) and u, v (ocean and ice) within 1e-7 relative, also within 3 columns of the seam, as on 17 Dec with
+# 280. Larger seam differences on the open rows next to the seam: the fix is not in the NumericalEarth the run loads
+# (check Pkg.status). Elsewhere, or growing in time: a new seam problem, compare_halos.jl next.
+
+architecture = "GPU"   # "GPU" or "CPU"
+experiment   = "pin_gap_2gpus"  # name of the run: output and figures go to output_dir/<experiment> and figure_dir/<experiment>
+
+[parallel]
+partition = [2, 1]   # [Px, Py]: two GPUs, split in x (launch on 2 ranks)
+
+[grid]
+spacing_km = 100    # largest horizontal grid spacing [km] (at the pole; ~15% finer near the Atlantic edge)
+Nz         = 20     # vertical levels
+depth      = 5000   # maximum depth (m)
+bathymetry       = "GEBCO2026"   # "GEBCO2026" (15″, with IBCAO), "ETOPO" (ETOPO 2022, 60″) or "GLORYS" (GLORYS's own sea floor)
+bottom           = "partial"     # "partial": bottom cells cut at the sea floor; "full": whole cells
+
+[time]
+start_date = 1993-01-01   # initial condition (GLORYS); the run starts at 00:00 on this date
+end_date   = 1993-01-04   # the run ends at 00:00 on this date; for short tests a date and time, e.g. 1993-01-01T03:00
+dt_minutes = 10           # time step
+
+[atmosphere]
+forcing = "jra55"      # the atmosphere, for the run's own dates: "jra55" ("era5" still to add)
+pressure = false           # true: JRA55's sea-level pressure acts on the ocean; false: it does not (nested_pressure_off.jl
+                           # switches off what NumericalEarth applies by itself). Off by default: with it, Fram Strait
+                           # drifts away from GLORYS over the first days, with or without the inverse barometer (#64)
+
+[output]
+average_hours   = 24      # time-averaged output (3D ocean, free surface, sea ice), written to output_dir
+free_surface_hours = 0    # free surface alone, averaged over this many hours (1: hourly, for tide gauges), written to
+                          # arctic_free_surface.jld2 (~20 MB a day at 15 km); 0 = off
+checkpoint_days = 30      # how often the full model state is saved for restarts
+restart         = false   # true: continue from the latest checkpoint in output_dir
+monitor_hours   = 0       # monitor.csv: transports through the open sides, mean η against GLORYS's, volume budget,
+                          # fastest point (plotting/volume_budget.jl, plotting/max_speed.jl); 0 = off
+
+[transports]
+# Volume, heat, salt and freshwater transports through the sections and the open boundaries (see transports.jl).
+online                = false  # true: computed every time step and averaged over average_hours, written to arctic_transports.jld2
+reference_temperature = 0      # heat transport relative to this temperature (°C)
+reference_salinity    = 34.8   # freshwater transport relative to this salinity (g/kg)
+
+# The sections are in sections.toml, the same for every run (they are also boundaries of the PAN regions). All are
+# computed; to compute only some, list them: sections = ["fram_strait", "barents_sea_opening"]
+
+[boundaries]
+velocity_inflow_days = 0.0417   # oblique radiation on u, v: nudging timescale toward GLORYS on inflow (0.0417 days = 1 hour).
+                                # With 1 day, a partial bottom cell on the Atlantic open face drifted to −0.9 m/s
+                                # (GLORYS −0.26); 1 hour removes it and moves the section transports by < 0.1 Sv
+tracer_inflow_km     = 20  # T, S reservoir inflow relaxation length, both open sides
+relaxation_hours     = 6   # T, S and baroclinic u, v relax toward GLORYS in a ~2/3° band along the open sides
+                           # over this timescale; 0 = off (nested_ocean_model's default is 6)
+
+# Volume control (volume_control.jl): the net inflow through the two open sides together is pinned at every barotropic
+# substep, as NEMO and ROMS do; Flather splits it between the sides. Without it the domain's volume drifts from GLORYS's.
+follow_glorys_volume      = true   # true: the net inflow follows GLORYS's domain-mean η, with the surface freshwater handed back
+volume_relaxation_days    = 1      # with follow_glorys_volume: time over which the remaining drift from GLORYS's mean η is removed
+follow_glorys_tendency    = false  # with follow_glorys_volume: true also follows GLORYS's rate of change exactly
+# net_inflow_Sv           = 0.0    # with follow_glorys_volume = false: a constant net inflow instead (Sv, positive into the domain);
+                                   # with neither, Flather alone (no volume control)
+net_inflow_depth_exponent = 0.5    # the pin's correction to each boundary column ∝ Hᵖ: 0 uniform per length, 1 uniform velocity
+                                   # (NEMO, ROMS), 0.5 a uniform shift of GLORYS's η in Flather
