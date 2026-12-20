@@ -25,6 +25,8 @@ function split_runs_files(dir, name)
     while isfile(joinpath(dir, "$(name)_rank$(length(files)).jld2"))
         push!(files, joinpath(dir, "$(name)_rank$(length(files)).jld2"))
     end
+    # A run on one GPU writes one file without a rank suffix (patch 313: the serial reference)
+    isempty(files) && isfile(joinpath(dir, "$(name).jld2")) && push!(files, joinpath(dir, "$(name).jld2"))
     return files
 end
 
