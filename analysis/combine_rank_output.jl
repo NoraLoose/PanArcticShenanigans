@@ -15,9 +15,9 @@
 # skipped. Checkpoints are not combined (a restart reads its own rank's file).
 #
 # What a combined file holds, as JLD2Writer writes it on one GPU:
-#   serialized/grid           the whole grid: the ranks' underlying grids assembled by Oceananigans 0.118.3's own
-#                             offline reconstruction (OutputReaders.reconstruct_global_grid_from_files, which takes the
-#                             projection from rank 1, whose map is the whole grid's), with the ranks' sea floors (each
+#   serialized/grid           the whole grid: a ConformalConicGrid with rank 1's projection (its map is the whole
+#                             grid's) over the summed sizes, as the run's own reconstruct_global_grid builds it, with
+#                             the ranks' sea floors (each
 #                             rank's piece of the child grid, the blending toward GLORYS near the open sides included)
 #                             as the same kind of immersed bottom
 #   timeseries/t/<iteration>  copied from rank 1 (all ranks save at the same iterations; checked)
@@ -37,7 +37,8 @@ using Oceananigans
 using Oceananigans.Architectures: architecture
 using Oceananigans.Grids: halo_size, topology
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, PartialCellBottom, GridFittedBottom
-using Oceananigans.OutputReaders: RankOutputData, reconstruct_global_grid_from_files
+using Oceananigans.Grids: cpu_face_constructor_z
+using Oceananigans.OrthogonalSphericalShellGrids: OrthogonalSphericalShellGrids, ConformalConicGrid
 using JLD2, Printf
 
 # Each rank file serializes that rank's architecture, MPI communicator included, which JLD2 writes as an empty type and
@@ -73,11 +74,37 @@ function combine_bottom_interior(b, nx, ny, H)
     return Array(a[H+1:H+nx, H+1:H+ny, 1])
 end
 
-# The whole grid from the ranks' serialized grids (ordered by their x position)
+# The whole underlying grid, built as the branch's own reconstruct_global_grid does in a run
+# (distributed_conformal_conic_grid.jl): the projection of rank 1, whose map is the whole grid's (its offsets are 0),
+# over the summed sizes. (Oceananigans 0.118.3's offline reconstruct_global_grid_from_files writes its halos out of
+# bounds for these grids, BoundsError in assemble_global_2d_array, 20 Dec: not used; patch 320.)
+function combine_global_underlying(first_grid, Nx)
+    m  = first_grid.conformal_mapping
+    FT = eltype(first_grid)
+    _, Ny, Nz = size(first_grid)
+    degrees(x) = OrthogonalSphericalShellGrids.radians_to_degrees(FT, x)
+    return ConformalConicGrid(CPU(), FT;
+                              size = (Nx, Ny, Nz),
+                              halo = halo_size(first_grid),
+                              x = (m.x₁, m.x₁ + convert(FT, Nx) * m.Δx),
+                              y = (m.y₁, m.y₁ + convert(FT, Ny) * m.Δy),
+                              z = cpu_face_constructor_z(first_grid),
+                              topology = (Bounded, Bounded, topology(first_grid, 3)),
+                              standard_parallels = (degrees(m.standard_parallel_1), degrees(m.standard_parallel_2)),
+                              central_longitude = degrees(m.central_longitude),
+                              latitude_of_origin = degrees(m.latitude_of_origin),
+                              false_easting = m.false_easting,
+                              false_northing = m.false_northing,
+                              radius = m.radius,
+                              warn = false)
+end
+
+# The whole grid from the ranks' serialized grids (ordered by their x position): the underlying grid as above, with the
+# ranks' sea floors side by side as the same kind of immersed bottom
 function combine_global_grid(local_grids)
     underlying = [g isa ImmersedBoundaryGrid ? g.underlying_grid : g for g in local_grids]
-    ranks = [RankOutputData(u, architecture(u).local_index, architecture(u).ranks, "") for u in underlying]
-    global_underlying = reconstruct_global_grid_from_files(ranks, CPU())
+    Nx = sum(size(u, 1) for u in underlying)
+    global_underlying = combine_global_underlying(first(underlying), Nx)
     first(local_grids) isa ImmersedBoundaryGrid || return global_underlying
 
     H = halo_size(first(underlying))[1]
