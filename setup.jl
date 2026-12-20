@@ -39,7 +39,8 @@ rank = arch isa Distributed ? arch.local_rank : 0
 Nz      = config["grid"]["Nz"]
 depth   = config["grid"]["depth"] * meters
 spacing = config["grid"]["spacing_km"] * kilometers
-z       = ExponentialDiscretization(Nz, -depth, 0; scale = depth/4, mutable = true)
+include("vertical_grid.jl")   # [grid] vertical: "exponential" (default) or "glorys" (GLORYS12's 50 levels)
+z       = vertical_discretization(config["grid"])
 
 (x₁, x₂), (y₁, y₂) = domain_x, domain_y
 grid_kw = (; size = (round(Int, (x₂ - x₁) / spacing), round(Int, (y₂ - y₁) / spacing), Nz),

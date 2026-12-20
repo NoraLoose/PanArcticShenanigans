@@ -137,7 +137,8 @@ get(get(config, "test", Dict{String, Any}()), "ocean_only", false) && include("o
 # [sea_ice] settings, each with NumericalEarth's or ClimaSeaIce's value as the default (GLORYS12's LIM2, ORCA-LIM, in
 # brackets where it differs; GLORYS12's own values are not published, these are LIM2's reference values):
 #   ice_salinity = 4                    salinity of sea ice, g/kg (6)
-#   ice_ocean_drag_coefficient = 5.5e-3 ice–ocean drag (5e-3)
+#   ice_ocean_drag_coefficient = 5.5e-3 ice–ocean drag (5e-3), against the top cell
+#   ice_ocean_roughness = z₀            instead: C_w from the under-ice roughness z₀ (m) and the top cell (ice_ocean_drag.jl)
 #   ice_compressive_strength = 27500    P*, N/m² (20 000)
 #   minimum_plastic_stress = 2e-9       the EVP's minimum deformation rate Δ, s⁻¹ (LIM2's creep limit 1e-8)
 #   evp_substeps = 150                  EVP substeps per time step
@@ -146,7 +147,8 @@ get(get(config, "test", Dict{String, Any}()), "ocean_only", false) && include("o
 #   albedo = "constant"                 0.7, or "ccsm3": NumericalEarth's SeaIceAlbedo (Briegleb et al. 2004), lower for
 #                                       melting ice and snow and for thin ice, closer to LIM2's state-dependent albedo
 ice_salinity               = get(sea_ice_settings, "ice_salinity", 4)
-ice_ocean_drag_coefficient = get(sea_ice_settings, "ice_ocean_drag_coefficient", 5.5e-3)
+include("ice_ocean_drag.jl")   # ice_ocean_drag_coefficient or ice_ocean_roughness (log law over the top cell, patch 321)
+ice_ocean_drag_coefficient = ice_ocean_drag(config)
 ice_compressive_strength   = get(sea_ice_settings, "ice_compressive_strength", 27500)
 minimum_plastic_stress     = get(sea_ice_settings, "minimum_plastic_stress", 2e-9)
 evp_substeps               = get(sea_ice_settings, "evp_substeps", 150)
@@ -164,7 +166,7 @@ snow_kw = isnothing(snow_conductivity) ? (;) :
     (; snow_thermodynamics = snow_slab_thermodynamics(child.grid; conductivity = Float64(snow_conductivity),
              top_heat_boundary_condition = PrescribedTemperature(Field{Center, Center, Nothing}(child.grid).data)))
 
-@info "Sea ice: salinity $ice_salinity, ice–ocean drag $ice_ocean_drag_coefficient, P* $ice_compressive_strength N/m², " *
+@info "Sea ice: salinity $ice_salinity, ice–ocean drag $(ice_ocean_drag_description(config)), P* $ice_compressive_strength N/m², " *
       "minimum Δ $minimum_plastic_stress s⁻¹, EVP substeps $evp_substeps, conductivity $ice_conductivity W/m/K (ice), " *
       "$(something(snow_conductivity, 0.31)) W/m/K (snow), albedo $albedo"
 
