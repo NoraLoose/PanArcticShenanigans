@@ -40,6 +40,12 @@ using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, PartialCellBottom, 
 using Oceananigans.OutputReaders: RankOutputData, reconstruct_global_grid_from_files
 using JLD2, Printf
 
+# Each rank file serializes that rank's architecture, MPI communicator included, which JLD2 writes as an empty type and
+# cannot rebuild in a process without MPI ("MPI.Comm has 32 bytes, but written type was empty", then a MethodError in
+# `convert`, 20 Dec). Read it back as COMM_NULL: nothing here communicates (patch 319).
+const combine_MPI = Oceananigans.DistributedComputations.MPI
+Base.convert(::Type{combine_MPI.Comm}, ::JLD2.ReconstructedSingleton{:Comm}) = combine_MPI.COMM_NULL
+
 combine_against = let i = findfirst(==("--against"), Base.ARGS)
     isnothing(i) ? nothing : Base.ARGS[i + 1]
 end
