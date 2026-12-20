@@ -31,7 +31,9 @@ end
 @info "Experiment \"$experiment\": output in $output_dir, config, folders and sections copied to $output_dir"
 
 using Oceananigans.BoundaryConditions: ObliqueRadiation, TracerReservoir
-using Oceananigans.ImmersedBoundaries: immersed_inactive_node
+using Oceananigans.ImmersedBoundaries: immersed_inactive_node, mask_immersed_field_xy!
+using Oceananigans.Operators: Azᶜᶜᶜ
+using Oceananigans.DistributedComputations: all_reduce   # sums over the ranks of a split grid (the value itself on one)
 using Printf
 using ClimaSeaIce: IncrementalRemapping, snow_slab_thermodynamics, PrescribedTemperature
 using ClimaSeaIce.Rheologies: ElastoViscoPlasticRheology
@@ -197,6 +199,22 @@ no_ice = (h .== 0) .| (ℵ .== 0)
 h[no_ice] .= 0
 ℵ[no_ice] .= 0
 set!(sea_ice.model, h = h, ℵ = ℵ)
+
+# GLORYS's ice also lands on cells that are land on the model's grid (the inpainted fill, coasts that differ). ClimaSeaIce
+# zeroes it in its first update_state!, during the first step, so it left the ice budget as a one-off residual. Remove
+# it here with the same masking, and say how much there was (patch 271; on a split grid each rank masks its own cells
+# and the volumes are summed over the ranks, patch 316).
+panarctic_cpu_ice_grid = on_architecture(CPU(), sea_ice.model.grid)
+panarctic_ice_cell_area = [Azᶜᶜᶜ(i, j, Nz, panarctic_cpu_ice_grid) for i in 1:Nx, j in 1:Ny]
+panarctic_initial_ice_volume() =
+    all_reduce(+, sum(Array(interior(sea_ice.model.ice_thickness, :, :, 1)) .*
+                      Array(interior(sea_ice.model.ice_concentration, :, :, 1)) .* panarctic_ice_cell_area), arch)
+panarctic_ice_volume_with_land = panarctic_initial_ice_volume()
+for ice_field in (sea_ice.model.ice_thickness, sea_ice.model.ice_concentration, sea_ice.model.snow_thickness)
+    mask_immersed_field_xy!(ice_field, k = Nz)
+end
+@info @sprintf("Initial sea ice: %.1f km³; %.2f km³ of it on land cells, removed", panarctic_initial_ice_volume() / 1e9,
+               (panarctic_ice_volume_with_land - panarctic_initial_ice_volume()) / 1e9)
 
 # Warn about unstable stratification (N² < -1e-6 s⁻² between wet cells) in the initial state.
 
@@ -390,6 +408,14 @@ simulation.output_writers[:checkpointer] = Checkpointer(coupled_model;
 # @allowscalar: Oceananigans restores the open-boundary radiation buffers with an element-wise copy into
 # GPU arrays (small boundary rows, so this is cheap).
 restart && CUDA.@allowscalar set!(simulation; checkpoint = :latest)
+
+# The sea-ice volume budget ([output] sea_ice_budget = true, sea_ice_budget.jl): a conservation check, written daily to
+# sea_ice_volume_budget.csv. Started here, after a restart has set the state. On a split grid its sums go through an
+# all_reduce every step and rank 0 writes the file (patch 316).
+if get(output, "sea_ice_budget", false)
+    include("sea_ice_budget.jl")
+    add_sea_ice_budget!(simulation, sea_ice, output_dir; restart)
+end
 
 # [test] halo_steps = N: save every field, halos included, after the first N steps and stop (halos_test.jl)
 haskey(get(config, "test", Dict{String, Any}()), "halo_steps") && include("halos_test.jl")
