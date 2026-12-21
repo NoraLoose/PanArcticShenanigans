@@ -67,11 +67,13 @@ end
 
 combine_iterations(group) = sort(filter(k -> all(isdigit, k), keys(group)), by = k -> parse(Int, k))
 
-# A rank's sea floor (interior, nx × ny): a Field, or a plain array with halos
-function combine_bottom_interior(b, nx, ny, H)
+# A rank's sea floor (interior, nx × ny): a Field, or a plain array with halos. The halos are read from the array
+# itself, per dimension (the free surface's grid has x halos of 32 and y halos of 7 at 15 km; patch 324)
+function combine_bottom_interior(b, nx, ny, H = nothing)
     b isa Oceananigans.Fields.AbstractField && return Array(interior(b, :, :, 1))
     a = parent(b)
-    return Array(a[H+1:H+nx, H+1:H+ny, 1])
+    Hx, Hy = (size(a, 1) - nx) ÷ 2, (size(a, 2) - ny) ÷ 2
+    return Array(a[Hx+1:Hx+nx, Hy+1:Hy+ny, 1])
 end
 
 # The whole underlying grid, built as the branch's own reconstruct_global_grid does in a run
