@@ -348,10 +348,14 @@ function combine_compare(path, serial_path)
                 hour = n -> b["timeseries/t/$n"] / 3600
                 # Largest value over the run first: the threshold of the first exceedance is relative to it
                 value = 0.0
+                # Each file's arrays lose that file's own halo: the combined free-surface grid keeps the ranks' x halo
+                # (32 at 15 km), the one-GPU file 7 (patch 327; before, η was skipped and shown as 0)
+                Ha = get!(() -> halo_size(a[combine_grid_key(a, name)]), halos, "combined " * combine_grid_key(a, name))
                 for n in common
                     y = b["timeseries/$name/$n"]
                     value = max(value, maximum(abs, Float64.(y[combine_interior(y, H)...]); init = 0.0))
                 end
+                compared = 0
                 worst = (; d = 0.0, h = NaN, at = "", zone = "")
                 first_over = (; h = NaN, zone = "")
                 rms_last = NaN
@@ -360,9 +364,9 @@ function combine_compare(path, serial_path)
                                   "max |diff|", "at (i, j, k)", "zone", "seam", "open", "coast", "interior", "rms")
                 for n in common
                     x, y = a["timeseries/$name/$n"], b["timeseries/$name/$n"]
-                    size(x) == size(y) || (println("  $name $n: sizes $(size(x)) vs $(size(y))"); continue)
-                    r = combine_interior(y, H)
-                    xi, yi = Float64.(x[r...]), Float64.(y[r...])
+                    xi, yi = Float64.(x[combine_interior(x, Ha)...]), Float64.(y[combine_interior(y, H)...])
+                    size(xi) == size(yi) || (println("  $name $n: interiors $(size(xi)) vs $(size(yi))"); continue)
+                    compared += 1
                     shape = (size(xi, 1), size(xi, 2))
                     zone_map = get!(() -> combine_zone_map(shape..., seams, coastal), zone_maps, shape)
                     s = combine_save_statistics(xi, yi, zone_map)
@@ -373,6 +377,7 @@ function combine_compare(path, serial_path)
                                       s.at, s.zone, s.zones.seam, s.zones.open, s.zones.coast, s.zones.interior, s.rms)
                 end
                 detail && println()
+                compared == 0 && (println("  $name: no save compared (interiors differ in size)"); continue)
                 @printf("  %-4s %5d %10.3g %10.3g %7.2g %8.0f %-15s %-8s %10.3g %10.0f %-8s\n", name, length(common),
                         worst.d, value, value > 0 ? worst.d / value : 0.0, worst.h, worst.at, worst.zone, rms_last,
                         first_over.h, first_over.zone)
