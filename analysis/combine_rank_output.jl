@@ -9,7 +9,7 @@
 #   --against DIR   a run of the same config on one GPU (files without a rank suffix; a folder, or an experiment name in
 #                   this worktree's output folder): after combining, compares the grids and every saved field,
 #                   iteration by iteration (the acceptance test of the combining itself)
-#   --force         overwrite combined files that already exist (refused otherwise: the folder may hold a one-GPU run)
+#   --force         combine again files already combined (kept otherwise, and still compared)
 #
 # Files: those named in config.jl (arctic_ocean, arctic_sea_ice, arctic_free_surface); one missing on every rank is
 # skipped. Checkpoints are not combined (a restart reads its own rank's file).
@@ -129,66 +129,92 @@ function combine_arrays(arrays, nxs, Hx)
     return cat(pieces...; dims = 1)
 end
 
+# Where a file keeps the grid of output `name`: `serialized/grid` (one grid), or `serialized/grid_<k>` with the
+# output's `grid_index` (JLD2Writer, Oceananigans 0.118: outputs on different grid objects, e.g. η on the free surface's
+# grid with wider halos at 15 km; patch 323)
+combine_grid_key(file, name) = haskey(file, "timeseries/$name/serialized/grid_index") ?
+                               "serialized/grid_$(file["timeseries/$name/serialized/grid_index"])" : "serialized/grid"
+
 function combine_file(path; force = false)
     files = combine_rank_files(path)
     isempty(files) && (println("$(basename(path)): no rank files, skipped"); return nothing)
-    isfile(path) && !force && error("$path exists (a run on one GPU, or an earlier combining): --force to overwrite")
+    if isfile(path) && !force
+        println("$(basename(path)): already combined, kept (--force to redo)")
+        return path
+    end
 
     handles = jldopen.(files)
     try
-        local_grids = [h["serialized/grid"] for h in handles]
-        archs = [architecture(g isa ImmersedBoundaryGrid ? g.underlying_grid : g) for g in local_grids]
-        Px, Py, _ = first(archs).ranks
-        Py == 1 || error("split in y ($(first(archs).ranks)): only splits in x are combined")
-        length(files) == Px || error("$(length(files)) rank files for a partition $(first(archs).ranks)")
-        order = sortperm([a.local_index[1] for a in archs])
-        handles, local_grids = handles[order], local_grids[order]
-        nxs = [size(g, 1) for g in local_grids]
-        Hx = halo_size(first(local_grids))[1]
+        outputs = filter(!=("t"), collect(keys(handles[1]["timeseries"])))
+        grid_keys = unique([combine_grid_key(handles[1], name) for name in outputs])
 
-        grid = combine_global_grid(local_grids)
-        Nx, Ny, Nz = size(grid)
-        Nx == sum(nxs) || error("combined grid has Nx = $Nx, the ranks $(nxs)")
+        # Each grid of the file, from the ranks' pieces: the whole grid, the ranks' x sizes and the x halo
+        grids = Dict{String, Any}()
+        order = nothing
+        for key in grid_keys
+            local_grids = [h[key] for h in handles]
+            archs = [architecture(g isa ImmersedBoundaryGrid ? g.underlying_grid : g) for g in local_grids]
+            Px, Py, _ = first(archs).ranks
+            Py == 1 || error("split in y ($(first(archs).ranks)): only splits in x are combined")
+            length(files) == Px || error("$(length(files)) rank files for a partition $(first(archs).ranks)")
+            key_order = sortperm([a.local_index[1] for a in archs])
+            isnothing(order) && (order = key_order)
+            key_order == order || error("$key: the ranks' x order differs from the file's other grid")
+            local_grids = local_grids[order]
+            nxs = [size(g, 1) for g in local_grids]
+            grid = combine_global_grid(local_grids)
+            size(grid, 1) == sum(nxs) || error("$key: combined grid has Nx = $(size(grid, 1)), the ranks $(nxs)")
+            grids[key] = (; grid, nxs, Hx = halo_size(first(local_grids))[1])
+        end
+        handles = handles[order]
 
         iterations = combine_iterations(handles[1]["timeseries/t"])
         for h in handles[2:end]
             combine_iterations(h["timeseries/t"]) == iterations || error("the ranks saved at different iterations")
         end
-        outputs = filter(!=("t"), collect(keys(handles[1]["timeseries"])))
 
         jldopen(path, "w") do out
-            out["serialized/grid"] = grid
+            for (key, g) in grids
+                out[key] = g.grid
+            end
             for n in iterations
                 out["timeseries/t/$n"] = handles[1]["timeseries/t/$n"]
             end
             for name in outputs
+                g = grids[combine_grid_key(handles[1], name)]
                 location = handles[1]["timeseries/$name/serialized/location"]
                 location[1] === Nothing && error("$name: reduced in x, cannot be placed side by side")
+                haskey(handles[1], "timeseries/$name/serialized/grid_index") &&
+                    (out["timeseries/$name/serialized/grid_index"] = handles[1]["timeseries/$name/serialized/grid_index"])
                 out["timeseries/$name/serialized/location"] = location
                 out["timeseries/$name/serialized/indices"] = handles[1]["timeseries/$name/serialized/indices"]
                 out["timeseries/$name/serialized/boundary_conditions"] = nothing
                 for n in combine_iterations(handles[1]["timeseries/$name"])
-                    out["timeseries/$name/$n"] = combine_arrays([h["timeseries/$name/$n"] for h in handles], nxs, Hx)
+                    out["timeseries/$name/$n"] = combine_arrays([h["timeseries/$name/$n"] for h in handles], g.nxs, g.Hx)
                 end
             end
         end
-        @printf("%s: %d ranks (x sizes %s), %d × %d × %d, %d outputs (%s), %d saves → %s\n", basename(path), Px,
-                join(nxs, " + "), Nx, Ny, Nz, length(outputs), join(outputs, ", "), length(iterations), path)
+        g = grids[first(grid_keys)]
+        @printf("%s: %d ranks (x sizes %s), %d × %d × %d, %d outputs (%s), %d saves, grids %s → %s\n", basename(path),
+                length(files), join(g.nxs, " + "), size(g.grid)..., length(outputs), join(outputs, ", "),
+                length(iterations), join(["$(k) (x halo $(v.Hx))" for (k, v) in grids], ", "), path)
     finally
         close.(handles)
     end
     return path
 end
 
-# The interior of a saved array: H stripped from every dimension longer than 2H (not the single level of η or the ice)
-combine_interior(a, H) = map(n -> n > 2H ? (H+1:n-H) : (1:n), size(a))
+# The interior of a saved array: the grid's halo (Hx, Hy, Hz) stripped from every dimension longer than twice it (not
+# the single level of η or the ice)
+combine_interior(a, H) = ntuple(d -> size(a, d) > 2H[d] ? (H[d]+1:size(a, d)-H[d]) : (1:size(a, d)), ndims(a))
 
 # A combined file against the same file of a run on one GPU: grids, then every output and iteration saved in both
 function combine_compare(path, serial_path)
     isfile(serial_path) || (println("$serial_path: not found, not compared"); return nothing)
     jldopen(path) do a
         jldopen(serial_path) do b
-            ga, gb = a["serialized/grid"], b["serialized/grid"]
+            first_output = first(filter(!=("t"), collect(keys(a["timeseries"]))))
+            ga, gb = a[combine_grid_key(a, first_output)], b[combine_grid_key(b, first_output)]
             println("\n$(basename(path)) against $(serial_path)")
             println("  grid: size $(size(ga)) vs $(size(gb)), halo $(halo_size(ga)) vs $(halo_size(gb)), " *
                     "topology $(topology(ga)) vs $(topology(gb))")
@@ -207,11 +233,13 @@ function combine_compare(path, serial_path)
                     @printf("  bottom max |diff| %.3g m (max depth %.4g m)\n", maximum(abs, x .- y), maximum(abs, y))
                 end
             end
-            H = halo_size(gb)[1]
+            halos = Dict{String, Any}()   # each output's halo, from the one-GPU file's grid for it
             @printf("  %-4s %6s %12s %12s %10s %12s\n", "", "saves", "max |diff|", "max |value|", "ratio", "worst (h)")
             for name in filter(!=("t"), collect(keys(a["timeseries"])))
                 haskey(b, "timeseries/$name") || (println("  $name: not in the one-GPU run"); continue)
                 common = intersect(combine_iterations(a["timeseries/$name"]), combine_iterations(b["timeseries/$name"]))
+                key = combine_grid_key(b, name)
+                H = get!(() -> halo_size(b[key]), halos, key)
                 diff, value, worst = 0.0, 0.0, ""
                 for n in common
                     x, y = a["timeseries/$name/$n"], b["timeseries/$name/$n"]
