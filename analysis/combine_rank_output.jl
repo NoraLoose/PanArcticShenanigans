@@ -44,7 +44,7 @@ include("../config.jl")
 
 using Oceananigans
 using Oceananigans.Architectures: architecture
-using Oceananigans.Grids: halo_size, topology, TwoSided
+using Oceananigans.Grids: halo_size, topology, TwoSided, OrthogonalSphericalShellGrid
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, PartialCellBottom, GridFittedBottom
 using Oceananigans.Grids: cpu_face_constructor_z
 using Oceananigans.OrthogonalSphericalShellGrids: OrthogonalSphericalShellGrids, ConformalConicGrid
@@ -110,13 +110,15 @@ function combine_global_underlying(first_grid, Nx; topology = (Bounded, Bounded,
     FT = eltype(first_grid)
     _, Ny, Nz = size(first_grid)
     degrees(x) = OrthogonalSphericalShellGrids.radians_to_degrees(FT, x)
-    return ConformalConicGrid(CPU(), FT;
+    # Built Bounded in x and y (ConformalConicGrid accepts nothing else), then given the ranks' topology the way
+    # NumericalEarth's `with_open_sides` makes the child grid: the same fields under the new topology type (patch 328)
+    bounded = ConformalConicGrid(CPU(), FT;
                               size = (Nx, Ny, Nz),
                               halo = halo_size(first_grid),
                               x = (m.x₁, m.x₁ + convert(FT, Nx) * m.Δx),
                               y = (m.y₁, m.y₁ + convert(FT, Ny) * m.Δy),
                               z = cpu_face_constructor_z(first_grid),
-                              topology,
+                              topology = (Bounded, Bounded, topology[3]),
                               standard_parallels = (degrees(m.standard_parallel_1), degrees(m.standard_parallel_2)),
                               central_longitude = degrees(m.central_longitude),
                               latitude_of_origin = degrees(m.latitude_of_origin),
@@ -124,6 +126,10 @@ function combine_global_underlying(first_grid, Nx; topology = (Bounded, Bounded,
                               false_northing = m.false_northing,
                               radius = m.radius,
                               warn = false)
+    TX, TY, TZ = topology
+    (TX, TY) == (Bounded, Bounded) && return bounded
+    properties = ntuple(n -> getfield(bounded, n), fieldcount(typeof(bounded)))
+    return OrthogonalSphericalShellGrid{FT, TX, TY, TZ}(properties...)
 end
 
 # The whole grid from the ranks' serialized grids (ordered by their x position): the underlying grid as above, with the
