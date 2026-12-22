@@ -121,6 +121,10 @@ ocean = nested_ocean_simulation(grid, dataset;
                                 closure)
 
 child = ocean.model.child   # the regional ocean model; ocean.model also holds the GLORYS parent
+# [test] log_net_inflow = true: log the net-inflow pin's sums each time the boundary bands are sampled (net_inflow_log.jl,
+# patch 334; the override stays in a session server: restart it afterwards)
+get(get(config, "test", Dict{String, Any}()), "log_net_inflow", false) &&
+    Base.include(NumericalEarth.NestedModels, joinpath(@__DIR__, "net_inflow_log.jl"))
 
 # [test] ocean_only = true: run the ocean alone and stop (ocean_only_test.jl)
 get(get(config, "test", Dict{String, Any}()), "ocean_only", false) && include("ocean_only_test.jl")
