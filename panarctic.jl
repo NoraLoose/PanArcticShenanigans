@@ -118,7 +118,14 @@ local_barotropic_substeps = ceil(Int, 2 * Δt / barotropic_Δt)
 barotropic_substeps = all_reduce(max, local_barotropic_substeps, arch)
 @info "Barotropic substeps from the CFL: $(all_reduce(min, local_barotropic_substeps, arch)) to $barotropic_substeps over the " *
       "ranks (Δt_barotropic $(all_reduce(min, barotropic_Δt, arch)) to $(all_reduce(max, barotropic_Δt, arch)) s); every rank takes $barotropic_substeps"
-panarctic_free_surface = SplitExplicitFreeSurface(grid; substeps = barotropic_substeps)
+# [parallel] barotropic_extended_halos (patch 338, default true = as before): false gives Oceananigans'
+# CompleteHaloFilling: no extended halos, the barotropic halos exchanged before every substep. With extended halos
+# (LocalHaloFilling at our Open sides) each rank steps its 32-wide x halos itself between exchanges, with open-row
+# boundary data that reaches only 7 columns past the seam (the band's halo): a 1-vs-2-GPU residual at the seam × open
+# row (337: T 0.09 °C, η 0.7 cm on day 1, with or without pressure).
+barotropic_extended_halos = get(get(config, "parallel", Dict{String, Any}()), "barotropic_extended_halos", true)
+@info "Barotropic halos: " * (barotropic_extended_halos ? "extended (Oceananigans default)" : "not extended, exchanged every substep")
+panarctic_free_surface = SplitExplicitFreeSurface(grid; substeps = barotropic_substeps, extend_halos = barotropic_extended_halos)
 
 ocean = nested_ocean_simulation(grid, dataset;
                                 dates = (start_date, end_date),
