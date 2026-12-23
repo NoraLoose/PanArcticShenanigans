@@ -118,12 +118,13 @@ local_barotropic_substeps = ceil(Int, 2 * Δt / barotropic_Δt)
 barotropic_substeps = all_reduce(max, local_barotropic_substeps, arch)
 @info "Barotropic substeps from the CFL: $(all_reduce(min, local_barotropic_substeps, arch)) to $barotropic_substeps over the " *
       "ranks (Δt_barotropic $(all_reduce(min, barotropic_Δt, arch)) to $(all_reduce(max, barotropic_Δt, arch)) s); every rank takes $barotropic_substeps"
-# [parallel] barotropic_extended_halos (patch 338, default true = as before): false gives Oceananigans'
-# CompleteHaloFilling: no extended halos, the barotropic halos exchanged before every substep. With extended halos
-# (LocalHaloFilling at our Open sides) each rank steps its 32-wide x halos itself between exchanges, with open-row
-# boundary data that reaches only 7 columns past the seam (the band's halo): a 1-vs-2-GPU residual at the seam × open
-# row (337: T 0.09 °C, η 0.7 cm on day 1, with or without pressure).
-barotropic_extended_halos = get(get(config, "parallel", Dict{String, Any}()), "barotropic_extended_halos", true)
+# [parallel] barotropic_extended_halos (patch 338; default false since 339, on one GPU too so that 1- and 2-GPU runs
+# use the same scheme): false gives Oceananigans' CompleteHaloFilling: no extended halos, the barotropic halos exchanged
+# before every substep. With extended halos (LocalHaloFilling at our Open sides) each rank steps its 32-wide x halos
+# itself between exchanges, with open-row boundary data that reaches only 7 columns past the seam (the band's halo): a
+# 1-vs-2-GPU residual at the seam × open row (337: T 0.09 °C, η 0.7 cm on day 1). With false (338): ~5e-6 relative,
+# and no measurable cost (1.25 s per step on 2 GPUs, 1.22 on one). true: Oceananigans' default, as before 338.
+barotropic_extended_halos = get(get(config, "parallel", Dict{String, Any}()), "barotropic_extended_halos", false)
 @info "Barotropic halos: " * (barotropic_extended_halos ? "extended (Oceananigans default)" : "not extended, exchanged every substep")
 panarctic_free_surface = SplitExplicitFreeSurface(grid; substeps = barotropic_substeps, extend_halos = barotropic_extended_halos)
 
@@ -253,6 +254,23 @@ for ice_field in (sea_ice.model.ice_thickness, sea_ice.model.ice_concentration, 
 end
 @info @sprintf("Initial sea ice: %.1f km³; %.2f km³ of it on land cells, removed", panarctic_initial_ice_volume() / 1e9,
                (panarctic_ice_volume_with_land - panarctic_initial_ice_volume()) / 1e9)
+
+# [test] initial_temperature_perturbation = A (°C, patch 339): add a fixed pseudo-random pattern of amplitude A to the
+# initial temperature on wet cells, for a noise-floor twin (plan step 4). The pattern depends only on the whole grid's
+# (i, j, k), so it is the same on any split. Before the stability check and the coupled model.
+temperature_perturbation = get(get(config, "test", Dict{String, Any}()), "initial_temperature_perturbation", 0.0)
+if temperature_perturbation != 0
+    perturbation_grid = on_architecture(CPU(), child.grid)
+    perturbation = [immersed_inactive_node(i, j, k, perturbation_grid, Center(), Center(), Center()) ? 0.0 :
+                    temperature_perturbation * (2 * mod(sin(12.9898 * (i₀ + i) + 78.233 * (j₀ + j) + 37.719 * k) * 43758.5453, 1) - 1)
+                    for i in 1:Nx, j in 1:Ny, k in 1:Nz]
+    perturbation_device = similar(interior(child.tracers.T))
+    copyto!(perturbation_device, perturbation)
+    interior(child.tracers.T) .+= perturbation_device
+    Oceananigans.BoundaryConditions.fill_halo_regions!(child.tracers.T)
+    @info @sprintf("Initial temperature perturbed: ±%.1e °C (fixed pattern on wet cells; [test] initial_temperature_perturbation)",
+                   temperature_perturbation)
+end
 
 # Warn about unstable stratification (N² < -1e-6 s⁻² between wet cells) in the initial state.
 
