@@ -264,3 +264,303 @@ function glorys_sea_ice_diagnostics!(days; settings, set_names, grid_date = noth
         end
     end
 end
+
+# ## Sea-ice volume budget by region
+
+# GLORYS's ice velocity (eastward: dim = 1, northward: dim = 2, at its cell centres, NaN on land and open water) on the
+# faces of its cells, as diagnostics/sea_ice_transport.jl takes it: `f[i, j]` on the face west (dim = 1; face 1 is
+# between columns Nx and 1, used only on a grid periodic in longitude) or south (dim = 2) of column (i, j). The mean of
+# the two columns where both have ice, the one that has where only one does (the ice edge), 0 where neither has.
+function glorys_ice_faces(c, dim)
+    Nx, Ny = size(c)
+    face_value(a, b) = isfinite(a) ? (isfinite(b) ? (a + b) / 2 : a) : (isfinite(b) ? b : 0.0)
+    f = zeros(Nx, Ny)
+    if dim == 1
+        for j in 1:Ny, i in 1:Nx
+            f[i, j] = face_value(c[i == 1 ? Nx : i - 1, j], c[i, j])
+        end
+    else
+        for j in 2:Ny, i in 1:Nx
+            f[i, j] = face_value(c[i, j-1], c[i, j])
+        end
+    end
+    return f
+end
+
+"""
+    glorys_sea_ice_budget!(days; set_names, grid_date = first(days))
+
+GLORYS's ice volume and the volume carried into each region across its edges, every day of `days`, from its daily means
+of siconc, sithick, usi and vsi on its own 1/12° cells, with the same code as the model's
+(diagnostics/sea_ice_transport.jl: upwind and centred, faces between ocean columns, across the dateline too). Over its
+regions inside the model domain; ice carried in from outside the domain (Bering Strait, the Atlantic) counts as
+transport. Kept in <validation_dir>/GLORYS/sea_ice_budget/<set>/<day>.jld2: volume (m³), inflow and inflow_centred
+(m³/s), one value per region. The rest of GLORYS's change of volume is its thermodynamics **and** its assimilation
+increments (it assimilates concentration). Days already there are skipped. Needs domain.jl, diagnostics/sea_ice.jl,
+diagnostics/sea_ice_transport.jl and validation_config.jl.
+"""
+function glorys_sea_ice_budget!(days; set_names, grid_date = first(days))
+    isempty(days) && return @info "GLORYS sea-ice budget: no days"
+    region = BoundingBox(longitude = (-180, 180), latitude = (φ_south, 90))
+    grid, _, _ = glorys_grid(region, first(glorys_periods([grid_date]));
+                             dataset = glorys_means() == "monthly" ? GLORYSMonthly() : GLORYSDaily())
+    within = within_model_domain(grid)
+    sets   = [region_masks(grid; set, within) for set in set_names]
+    foreach(regions -> save_dataset_regions("GLORYS", "sea_ice_budget", regions, grid), sets)
+    index  = [region_index(grid, regions) for regions in sets]
+    area   = cell_areas(grid)
+    faces  = sea_ice_budget_faces(grid)
+    Nx, Ny = size(grid)[1:2]
+    @info @sprintf("GLORYS sea-ice budget: %d × %d columns, %s in longitude, %d days", Nx, Ny,
+                   faces.x_faces == 1:Nx ? "periodic" : "bounded", length(days))
+
+    for date in Date.(days)
+        todo = [s for (s, regions) in enumerate(sets)
+                if !isfile(period_file("GLORYS", "sea_ice_budget", regions.set, string(date)))]
+        isempty(todo) && continue
+        variable(name) = (v = read_glorys(name, GLORYSDaily(), region; date);
+                          size(v.data) == (Nx, Ny) || error("GLORYS's $name ($(size(v.data))) is not on the grid of its deptho ($Nx × $Ny)");
+                          v.data)
+        q = sea_ice_volume_per_area(variable(:sea_ice_concentration), variable(:sea_ice_thickness))
+        u = glorys_ice_faces(variable(:sea_ice_u_velocity), 1)
+        v = glorys_ice_faces(variable(:sea_ice_v_velocity), 2)
+        for s in todo
+            regions = sets[s]
+            volume = [sum(area[regions.masks[code]] .* q[regions.masks[code]]; init = 0.0) for code in regions.codes]
+            inflow, inflow_centred = sea_ice_region_inflow(q, u, v, faces, index[s], length(regions.codes))
+            save_dataset_period("GLORYS", "sea_ice_budget", regions.set, string(date),
+                                [(; volume, inflow, inflow_centred)]; dates = [date])
+        end
+    end
+end
+
+# ## Ice drift split: ocean current under the ice + slip (diagnostics/sea_ice_drift_split.jl)
+
+# The thickness-weighted mean of a GLORYS 3-D field (levels from the surface down, NaN without data) over the top
+# `top_depth` metres, with the level interfaces of glorys_level_interfaces; NaN where no level of that span has data
+function glorys_top_mean(data, depth, top_depth)
+    zf = glorys_level_interfaces(depth)
+    weights = [max(0.0, min(zf[k+1], top_depth) - zf[k]) for k in eachindex(depth)]
+    total = zeros(size(data, 1), size(data, 2))
+    covered = zeros(size(data, 1), size(data, 2))
+    for k in findall(>(0), weights)
+        layer = view(data, :, :, k)
+        has_data = isfinite.(layer)
+        total   .+= ifelse.(has_data, weights[k] .* layer, 0.0)
+        covered .+= weights[k] .* has_data
+    end
+    return ifelse.(covered .> 0, total ./ max.(covered, eps()), NaN)
+end
+
+"""
+    glorys_sea_ice_drift_split!(days; settings, set_names, top_depth, grid_date = first(days))
+
+GLORYS's ice drift split by region, every day of `days`, from its daily means of siconc, usi, vsi and the 3-D uo, vo (all
+at its cell centres, over the domain-wide box): `sea_ice_drift_split` with its top level (0.5 m, the level its ice drags
+against; with its ice–ocean stress for drag coefficient `drag`, LIM2's 5e-3 against that level), and again (fields ending
+`_top_cell`, no stress) with the current averaged over the top `top_depth` metres, the depth of
+the model's top cell, so that the two models' currents are compared over the same depth. Kept in
+<validation_dir>/GLORYS/sea_ice_drift_split/<set>/<day>.jld2; days already there are skipped. Downloads the 3-D uo and vo
+of days not on disk (large). Needs domain.jl, diagnostics/sea_ice.jl, diagnostics/sea_ice_drift_split.jl and
+validation_config.jl.
+"""
+function glorys_sea_ice_drift_split!(days; settings, set_names, top_depth, drag = 5e-3, grid_date = first(days))
+    isempty(days) && return @info "GLORYS ice drift split: no days"
+    region = BoundingBox(longitude = (-180, 180), latitude = (φ_south, 90))
+    grid, _, _ = glorys_grid(region, first(glorys_periods([grid_date])); dataset = GLORYSDaily())
+    within = within_model_domain(grid)
+    sets   = [region_masks(grid; set, within) for set in set_names]
+    for regions in sets
+        save_dataset_regions("GLORYS", "sea_ice_drift_split", regions, grid;
+                             settings = (; sea_ice_file_settings(settings)..., top_depth = Float64(top_depth),
+                                         ice_ocean_drag = Float64(drag)))
+    end
+    area   = cell_areas(grid)
+    Nx, Ny = size(grid)[1:2]
+
+    for date in Date.(days)
+        todo = [s for (s, regions) in enumerate(sets)
+                if !isfile(period_file("GLORYS", "sea_ice_drift_split", regions.set, string(date)))]
+        isempty(todo) && continue
+        read_on_grid(name) = (v = read_glorys(name, GLORYSDaily(), region; date);
+                              size(v.data)[1:2] == (Nx, Ny) || error("GLORYS's $name ($(size(v.data))) is not on the grid of its deptho ($Nx × $Ny)");
+                              v)
+        ℵ  = read_on_grid(:sea_ice_concentration).data
+        uᵢ = read_on_grid(:sea_ice_u_velocity).data
+        vᵢ = read_on_grid(:sea_ice_v_velocity).data
+        u3 = read_on_grid(:u_velocity)
+        v3 = read_on_grid(:v_velocity)
+        uₒ, vₒ = u3.data[:, :, 1], v3.data[:, :, 1]
+        uₜ, vₜ = glorys_top_mean(u3.data, u3.depth, top_depth), glorys_top_mean(v3.data, v3.depth, top_depth)
+        for s in todo
+            regions = sets[s]
+            top_level = sea_ice_drift_split(area, ℵ, uᵢ, vᵢ, uₒ, vₒ, regions; settings..., drag)
+            top_cell  = sea_ice_drift_split(area, ℵ, uᵢ, vᵢ, uₜ, vₜ, regions; settings...)
+            result = (; top_level..., current_along_top_cell = top_cell.current_along,
+                        slip_along_top_cell = top_cell.slip_along, current_speed_top_cell = top_cell.current_speed,
+                        slip_speed_top_cell = top_cell.slip_speed)
+            save_dataset_period("GLORYS", "sea_ice_drift_split", regions.set, string(date), [result]; dates = [date])
+        end
+        @info "GLORYS ice drift split: $date"
+    end
+end
+
+# ## Sea-ice energy budget and ocean kinetic energy under the ice (diagnostics/sea_ice_energetics.jl)
+
+"""
+    glorys_sea_ice_energetics!(days; settings, set_names, drag = 5e-3, air_drag = 1.63e-3, grid_date = first(days))
+
+GLORYS's `sea_ice_energetics` and `ocean_kinetic_energy` by region, every day of `days`, from its daily means of siconc,
+sithick, usi, vsi and the 3-D uo, vo on its own 1/12° cells (domain-wide box, regions inside the model domain), with
+the same code as the model's (analysis/sea_ice_energetics.jl): its ice–ocean stress with `drag` (LIM2's 5e-3) against
+its top level (0.5 m, as glorys_sea_ice_drift_split!), the wind work with ERA5's 10 m winds (a stand-in for GLORYS12's
+ERA-Interim forcing; downloaded beforehand by panarctic-tools/sandbox/download_era5_winds.jl) and `air_drag`, its cells
+aligned with east and north. Kept in <validation_dir>/GLORYS/sea_ice_energetics/<set>/<day>.jld2; days already there are
+skipped (all are computed again if a setting changes). Downloads the 3-D uo and vo of days not on disk (large). Needs
+domain.jl, diagnostics/sea_ice.jl, diagnostics/sea_ice_energetics.jl, diagnostics/reanalysis_winds.jl and
+validation_config.jl.
+"""
+function glorys_sea_ice_energetics!(days; settings, set_names, drag = 5e-3, air_drag = 1.63e-3, grid_date = first(days))
+    isempty(days) && return @info "GLORYS sea-ice energetics: no days"
+    region = BoundingBox(longitude = (-180, 180), latitude = (φ_south, 90))
+    grid, _, _ = glorys_grid(region, first(glorys_periods([grid_date])); dataset = GLORYSDaily())
+    within = within_model_domain(grid)
+    sets   = [region_masks(grid; set, within) for set in set_names]
+    for regions in sets
+        save_dataset_regions("GLORYS", "sea_ice_energetics", regions, grid;
+                             settings = sea_ice_energetics_file_settings(settings; drag, air_drag))
+    end
+    area   = cell_areas(grid)
+    Nx, Ny = size(grid)[1:2]
+    ccc = (Center(), Center(), Center())
+    λ = [λnode(i, j, 1, grid, ccc...) for i in 1:Nx, j in 1:Ny]
+    φ = [φnode(i, j, 1, grid, ccc...) for i in 1:Nx, j in 1:Ny]
+    maps = Dict{Any, Any}()
+
+    for date in Date.(days)
+        todo = [s for (s, regions) in enumerate(sets)
+                if !isfile(period_file("GLORYS", "sea_ice_energetics", regions.set, string(date)))]
+        isempty(todo) && continue
+        read_on_grid(name) = (v = read_glorys(name, GLORYSDaily(), region; date);
+                              size(v.data)[1:2] == (Nx, Ny) || error("GLORYS's $name ($(size(v.data))) is not on the grid of its deptho ($Nx × $Ny)");
+                              v)
+        ℵ  = read_on_grid(:sea_ice_concentration).data
+        h  = read_on_grid(:sea_ice_thickness).data
+        uᵢ = read_on_grid(:sea_ice_u_velocity).data
+        vᵢ = read_on_grid(:sea_ice_v_velocity).data
+        u3 = read_on_grid(:u_velocity)
+        v3 = read_on_grid(:v_velocity)
+        zf = glorys_level_interfaces(u3.depth)
+        Nk = size(u3.data, 3)
+        τx, τy, _ = reanalysis_daily_wind_stress(ERA5HourlySingleLevel(), date, λ, φ; maps, region = reanalysis_era5_region,
+                                                 air_density = sea_ice_energetics_settings.air_density, drag = air_drag)
+        with_ice = map(x -> isfinite(x) && x > settings.extent_threshold, ℵ)
+        cell(i, j, n) = ((n > Nk || !isfinite(u3.data[i, j, n]) || !isfinite(v3.data[i, j, n])) ? nothing :
+                         (zf[n+1] - zf[n], u3.data[i, j, n]^2 + v3.data[i, j, n]^2))
+        for s in todo
+            regions = sets[s]
+            terms = sea_ice_energetics(area, ℵ, h, uᵢ, vᵢ, u3.data[:, :, 1], v3.data[:, :, 1], τx, τy, regions;
+                                       settings..., drag)
+            ke = ocean_kinetic_energy(area, with_ice, regions, Nk, cell)
+            save_dataset_period("GLORYS", "sea_ice_energetics", regions.set, string(date),
+                                [(; terms..., ocean_kinetic_energy = ke)]; dates = [date])
+        end
+        @info "GLORYS sea-ice energetics: $date"
+    end
+end
+
+"""
+    glorys_sea_ice_energetics_by_concentration!(days; settings, drag = 5e-3, air_drag = 1.63e-3, grid_date = first(days))
+
+GLORYS's `sea_ice_energetics` over classes of ice concentration and of ice speed within groups of PAN regions
+(concentration_classes, speed_classes, diagnostics/sea_ice_energetics.jl), with the tilt work from its daily zos
+(patch 314), every day of `days`, as glorys_sea_ice_energetics! (same coefficients, ERA5 winds, its 0.5 m level) without
+the ocean's kinetic energy. Kept in <validation_dir>/GLORYS/sea_ice_energetics_concentration/{conc,speed}/<day>.jld2 with
+its coefficients and class edges; a day whose files have other ones is computed again.
+"""
+function glorys_sea_ice_energetics_by_concentration!(days; settings, drag = 5e-3, air_drag = 1.63e-3,
+                                                     grid_date = first(days))
+    isempty(days) && return @info "GLORYS sea-ice energetics by class: no days"
+    stored = (; ice_ocean_drag = Float64(drag), air_ice_drag = Float64(air_drag),
+                extent_threshold = Float64(settings.extent_threshold),
+                edges = Float64.(sea_ice_energetics_concentration_edges),
+                speed_edges = Float64.(sea_ice_energetics_speed_edges), with_tilt = true)
+    up_to_date(path) = isfile(path) &&
+        jldopen(f -> all(haskey(f, string(k)) && f[string(k)] == v for (k, v) in pairs(stored)), path)
+    todo = [d for d in Date.(days)
+            if !all(up_to_date(period_file("GLORYS", "sea_ice_energetics_concentration", set, string(d)))
+                    for set in ("CONC", "SPEED"))]
+    isempty(todo) && return @info "GLORYS sea-ice energetics by class: all $(length(days)) days already there"
+    region = BoundingBox(longitude = (-180, 180), latitude = (φ_south, 90))
+    grid, _, _ = glorys_grid(region, first(glorys_periods([grid_date])); dataset = GLORYSDaily())
+    pan  = region_masks(grid; set = "PAN", within = within_model_domain(grid))
+    area = cell_areas(grid)
+    Nx, Ny = size(grid)[1:2]
+    ccc = (Center(), Center(), Center())
+    λ = [λnode(i, j, 1, grid, ccc...) for i in 1:Nx, j in 1:Ny]
+    φ = [φnode(i, j, 1, grid, ccc...) for i in 1:Nx, j in 1:Ny]
+    maps = Dict{Any, Any}()
+    for date in todo
+        read_on_grid(name) = (v = read_glorys(name, GLORYSDaily(), region; date);
+                              size(v.data)[1:2] == (Nx, Ny) || error("GLORYS's $name ($(size(v.data))) is not on the grid of its deptho ($Nx × $Ny)");
+                              v)
+        ℵ  = read_on_grid(:sea_ice_concentration).data
+        h  = read_on_grid(:sea_ice_thickness).data
+        uᵢ = read_on_grid(:sea_ice_u_velocity).data
+        vᵢ = read_on_grid(:sea_ice_v_velocity).data
+        uₒ = read_on_grid(:u_velocity).data[:, :, 1]
+        vₒ = read_on_grid(:v_velocity).data[:, :, 1]
+        ssh = read_on_grid(:free_surface)
+        # ∇η on its lon–lat cells, east and north (as usi, vsi)
+        R  = 6.371e6
+        Δλ = deg2rad(ssh.lon[2] - ssh.lon[1])
+        Δφ = deg2rad(ssh.lat[2] - ssh.lat[1])
+        dx = [R * cosd(ssh.lat[j]) * Δλ for i in 1:Nx, j in 1:Ny]
+        dy = fill(R * Δφ, Nx, Ny)
+        ∂η∂x, ∂η∂y = centred_gradient(ssh.data, dx, dx, dy, dy)
+        τx, τy, _ = reanalysis_daily_wind_stress(ERA5HourlySingleLevel(), date, λ, φ; maps, region = reanalysis_era5_region,
+                                                 air_density = sea_ice_energetics_settings.air_density, drag = air_drag)
+        for classes in (concentration_classes(pan, ℵ), speed_classes(pan, uᵢ, vᵢ))
+            terms = sea_ice_energetics(area, ℵ, h, uᵢ, vᵢ, uₒ, vₒ, τx, τy, classes; settings..., drag, ∂η∂x, ∂η∂y)
+            save_dataset_period("GLORYS", "sea_ice_energetics_concentration", classes.set, string(date), [terms];
+                                dates = [date], codes = classes.codes, pairs(stored)...)
+        end
+        @info "GLORYS sea-ice energetics by class: $date"
+    end
+end
+
+# ## Heat to lose before freezing (diagnostics/surface_heat.jl)
+
+"""
+    glorys_surface_heat!(days; set_names, grid_date = first(days))
+
+GLORYS's `surface_heat` by region (heat to lose before freezing over the top 10, 25, 50 m; T and S of the top 10 m),
+every day of `days`, from its daily 3-D T and S on its own cells over the domain-wide box, over its regions inside the
+model domain. Kept in <validation_dir>/GLORYS/surface_heat/<set>/<day>.jld2; days already there are skipped (all are
+computed again if the settings or GLORYS's levels change). Needs domain.jl, diagnostics/surface_heat.jl and
+validation_config.jl.
+"""
+function glorys_surface_heat!(days; set_names, grid_date = first(days))
+    isempty(days) && return @info "GLORYS surface heat: no days"
+    region = BoundingBox(longitude = (-180, 180), latitude = (φ_south, 90))
+    grid, levels, _ = glorys_grid(region, Date(grid_date); dataset = GLORYSDaily())
+    within = within_model_domain(grid)
+    sets   = [region_masks(grid; set, within) for set in set_names]
+    level_interfaces = collect(znodes(grid.underlying_grid, Face()))
+    for regions in sets
+        save_dataset_regions("GLORYS", "surface_heat", regions, grid;
+                             settings = (; surface_heat_settings..., level_interfaces))
+    end
+    T, S = CenterField(grid), CenterField(grid)
+    for date in Date.(days)
+        todo = [regions for regions in sets if !isfile(period_file("GLORYS", "surface_heat", regions.set, string(date)))]
+        isempty(todo) && continue
+        set!(T, glorys_level_data(:temperature, region, levels, date))
+        set!(S, glorys_level_data(:salinity,    region, levels, date))
+        for regions in todo
+            save_dataset_period("GLORYS", "surface_heat", regions.set, string(date), [surface_heat(grid, T, S, regions)];
+                                dates = [date])
+        end
+        @info "GLORYS surface heat: $date"
+    end
+end

@@ -37,13 +37,13 @@ using Oceananigans.DistributedComputations: all_reduce   # sums over the ranks o
 using Printf
 using ClimaSeaIce: IncrementalRemapping, snow_slab_thermodynamics, PrescribedTemperature
 using ClimaSeaIce.Rheologies: ElastoViscoPlasticRheology
-using ClimaSeaIce.SeaIceDynamics: SplitExplicitSolver
+using ClimaSeaIce.SeaIceDynamics: SplitExplicitSolver, SeaIceMomentumEquation
 using ClimaSeaIce: ClimaSeaIce
 Base.include(ClimaSeaIce.SeaIceDynamics, joinpath(@__DIR__, "distributed_sea_ice_substeps.jl"))   # EVP on a split grid
 using NumericalEarth.SeaIces: sea_ice_dynamics
 using NumericalEarth.Radiations: SeaIceAlbedo, SurfaceRadiationProperties
 using NumericalEarth.EarthSystemModels: reference_density, heat_capacity
-using NumericalEarth.EarthSystemModels.InterfaceComputations: LargeYeagerTransferCoefficients
+using NumericalEarth.EarthSystemModels.InterfaceComputations: LargeYeagerTransferCoefficients, atmosphere_sea_ice_stability_functions
 
 # ## Ocean, nested in GLORYS
 #
@@ -183,6 +183,10 @@ get(get(config, "test", Dict{String, Any}()), "ocean_only", false) && include("o
 #   snow_conductivity = 0.31            W m⁻¹ K⁻¹ (0.22)
 #   albedo = "constant"                 0.7, or "ccsm3": NumericalEarth's SeaIceAlbedo (Briegleb et al. 2004), lower for
 #                                       melting ice and snow and for thin ice, closer to LIM2's state-dependent albedo
+#   conduction_factor = "none"          conduction through the mean snow and ice thickness, or "lim2": LIM2's sub-grid
+#                                       factor G(hₑ) (sea_ice_conduction_factor.jl) [LIM2 has it]
+#   basal_stress = "lemieux"            NumericalEarth's default landfast basal stress (Lemieux et al. 2015: ice grounded
+#                                       where thicker than H ℵ / 8 in water shallower than 30 m), or "none" [LIM2: none]
 ice_salinity               = get(sea_ice_settings, "ice_salinity", 4)
 include("ice_ocean_drag.jl")   # ice_ocean_drag_coefficient or ice_ocean_roughness (log law over the top cell, patch 321)
 ice_ocean_drag_coefficient = ice_ocean_drag(config)
@@ -193,15 +197,60 @@ ice_conductivity           = get(sea_ice_settings, "ice_conductivity", 2)
 snow_conductivity          = get(sea_ice_settings, "snow_conductivity", nothing)   # nothing: NumericalEarth's snow (0.31)
 albedo                     = get(sea_ice_settings, "albedo", "constant")
 albedo in ("constant", "ccsm3") || error("[sea_ice] albedo must be \"constant\" or \"ccsm3\", not \"$albedo\"")
+conduction_factor          = get(sea_ice_settings, "conduction_factor", "none")
+conduction_factor in ("none", "lim2") ||
+    error("[sea_ice] conduction_factor must be \"none\" or \"lim2\", not \"$conduction_factor\"")
+basal_stress_setting       = get(sea_ice_settings, "basal_stress", "lemieux")
+basal_stress_setting in ("lemieux", "none") ||
+    error("[sea_ice] basal_stress must be \"lemieux\" or \"none\", not \"$basal_stress_setting\"")
+basal_stress_kw = basal_stress_setting == "none" ? (; basal_stress = nothing) : (;)   # "lemieux": NumericalEarth's default
 
 dynamics = sea_ice_dynamics(child.grid, ocean; sea_ice_ocean_drag_coefficient = ice_ocean_drag_coefficient,
                             rheology = ElastoViscoPlasticRheology(; ice_compressive_strength, minimum_plastic_stress),
-                            solver = SplitExplicitSolver(child.grid; substeps = evp_substeps))
+                            solver = SplitExplicitSolver(child.grid; substeps = evp_substeps), basal_stress_kw...)
+@info "Sea ice: basal (landfast) stress $(basal_stress_setting == "none" ? "off" : "on (Lemieux, NumericalEarth's default)")"
 
-# NumericalEarth's default snow (sea_ice_simulation.jl), with another conductivity
-snow_kw = isnothing(snow_conductivity) ? (;) :
-    (; snow_thermodynamics = snow_slab_thermodynamics(child.grid; conductivity = Float64(snow_conductivity),
-             top_heat_boundary_condition = PrescribedTemperature(Field{Center, Center, Nothing}(child.grid).data)))
+# The ice slides down the slope of the sea surface (−g∇η). [sea_ice] ocean_surface_tilt:
+#   "total"    NumericalEarth's: the ocean's η, which with [atmosphere] pressure = true includes the inverse-barometer
+#              response ηᴵᴮ = −(pₐ − ⟨pₐ⟩)/(ρ₀ g). The ice gets no atmospheric pressure gradient, so it feels +∇pₐ/ρ₀
+#              (~2e-6 m/s² for 20 hPa over 1000 km, a few % of the wind's push), toward high pressure
+#   "dynamic"  η − ηᴵᴮ: the slope that carries a pressure gradient in the water (the inverse barometer balances pₐ and
+#              moves nothing). The same as "total" when pressure = false (ηᴵᴮ = 0)
+ocean_surface_tilt = get(sea_ice_settings, "ocean_surface_tilt", "total")
+ocean_surface_tilt in ("total", "dynamic") ||
+    error("[sea_ice] ocean_surface_tilt must be \"total\" or \"dynamic\", not \"$ocean_surface_tilt\"")
+
+# η and ηᴵᴮ enter as their data arrays: as Fields, η's location (Center, Center, Face) with its one level Nz + 1 has no
+# index intersection with the two-dimensional result (MethodError in restrict_index_on_location, 16 Dec)
+@inline dynamic_sea_level(i, j, k, grid, η, ηᴵᴮ) = @inbounds η[i, j, size(grid, 3) + 1] - ηᴵᴮ[i, j, 1]
+
+if ocean_surface_tilt == "dynamic"
+    inverse_barometers = [cb.parameters for cb in ocean.model.child_callbacks
+                          if cb.parameters isa NumericalEarth.NestedModels.InverseBarometer]
+    if isempty(inverse_barometers)
+        @warn "[sea_ice] ocean_surface_tilt = \"dynamic\": the ocean has no inverse-barometer sea level; using η"
+    else
+        ηᴵᴮ = only(inverse_barometers).sea_level
+        η_dynamic = Field(KernelFunctionOperation{Center, Center, Nothing}(dynamic_sea_level, child.grid,
+                                                                           child.free_surface.displacement.data, ηᴵᴮ.data))
+        # The same momentum equation with η − ηᴵᴮ as its surface height (recomputed by ClimaSeaIce every time step)
+        dynamics = SeaIceMomentumEquation(dynamics.coriolis, dynamics.rheology, dynamics.auxiliaries, dynamics.solver,
+                                          dynamics.free_drift, dynamics.external_momentum_stresses, dynamics.basal_stress,
+                                          (; η = η_dynamic, η₀ = η_dynamic, g = dynamics.free_surface.g),
+                                          dynamics.minimum_concentration, dynamics.minimum_mass)
+    end
+end
+@info "Sea ice: ocean surface tilt from $(ocean_surface_tilt == "dynamic" ? "η − ηᴵᴮ" : "η")"
+
+# NumericalEarth's default snow (sea_ice_simulation.jl), with another conductivity or LIM2's conduction factor
+conduction_factor == "lim2" && include("sea_ice_conduction_factor.jl")
+itd_shape = conduction_factor == "lim2" ? LIM2ConductionFactor() : nothing
+snow_kw = isnothing(snow_conductivity) && isnothing(itd_shape) ? (;) :
+    (; snow_thermodynamics = snow_slab_thermodynamics(child.grid; conductivity = Float64(something(snow_conductivity, 0.31)),
+             itd_shape, top_heat_boundary_condition = PrescribedTemperature(Field{Center, Center, Nothing}(child.grid).data)))
+conduction_kw = isnothing(itd_shape) ? (; conductivity = Float64(ice_conductivity)) :
+    (; internal_heat_flux = ConductiveFlux(; conductivity = Float64(ice_conductivity), itd_shape))
+conduction_factor == "lim2" && @info "Sea ice: LIM2's sub-grid conduction factor G(hₑ)"
 
 @info "Sea ice: salinity $ice_salinity, ice–ocean drag $(ice_ocean_drag_description(config)), P* $ice_compressive_strength N/m², " *
       "minimum Δ $minimum_plastic_stress s⁻¹, EVP substeps $evp_substeps, conductivity $ice_conductivity W/m/K (ice), " *
@@ -209,22 +258,38 @@ snow_kw = isnothing(snow_conductivity) ? (;) :
 
 sea_ice = nested_sea_ice_simulation(ocean, dataset; dates = (start_date, end_date), dir_kw...,
                                     advection = IncrementalRemapping(), timestepper = :ForwardEuler,
-                                    ice_salinity, dynamics, conductivity = Float64(ice_conductivity), snow_kw...)
+                                    ice_salinity, dynamics, conduction_kw..., snow_kw...)
 
-# Two LIM2 options (sea_ice_lim2.jl), off by default:
-#   [sea_ice] lead_closing_thickness       m: the thickness of new ice in the rule that closes leads on freezing (default:
-#                                          ClimaSeaIce's consolidation thickness, 0.05 m; LIM2's hiccrit 0.3 m)
+# Lead closing and the ice–ocean heat flux, off by default:
+#   [sea_ice] lead_closing = "climaseaice" ClimaSeaIce's rule, ∂t ℵ = (1 − ℵ)/h₀ ∂t 𝓋 on freezing with the cell's whole
+#                                          volume tendency (default); "open_water": Hibler's, only the ice formed in
+#                                          open water (frazil) closes leads, ∂t ℵ = (1 − ℵ) f(0)/h₀
+#                                          (sea_ice_open_water_leads.jl)
+#   [sea_ice] lead_closing_thickness       m: h₀, the thickness of new ice in that rule. Default: ClimaSeaIce's
+#                                          consolidation thickness, 0.05 m, with "climaseaice" (sea_ice_lim2.jl when
+#                                          set); 0.5 m (Hibler) with "open_water". LIM2: hiccrit 0.3 m (NEMO reference,
+#                                          IPSL ORCA2); ORCA-LIM 1.0 m
 #   [sea_ice] ice_ocean_heat_flux = "lim2" LIM2's bulk ice–ocean heat flux ρ c_p 0.006 u★ (T − T_f), u★ from the ice–ocean
 #                                          slip, instead of NumericalEarth's three-equation flux ("three_equation")
+lead_closing           = get(sea_ice_settings, "lead_closing", "climaseaice")
+lead_closing in ("climaseaice", "open_water") ||
+    error("[sea_ice] lead_closing must be \"climaseaice\" or \"open_water\", not \"$lead_closing\"")
 lead_closing_thickness = get(sea_ice_settings, "lead_closing_thickness", nothing)
 ice_ocean_heat_flux    = get(sea_ice_settings, "ice_ocean_heat_flux", "three_equation")
 ice_ocean_heat_flux in ("three_equation", "lim2") ||
     error("[sea_ice] ice_ocean_heat_flux must be \"three_equation\" or \"lim2\", not \"$ice_ocean_heat_flux\"")
-(!isnothing(lead_closing_thickness) || ice_ocean_heat_flux == "lim2") && include("sea_ice_lim2.jl")
+((lead_closing == "climaseaice" && !isnothing(lead_closing_thickness)) || ice_ocean_heat_flux == "lim2") &&
+    include("sea_ice_lim2.jl")
+lead_closing == "open_water" && include("sea_ice_open_water_leads.jl")
 
-if !isnothing(lead_closing_thickness)
+if lead_closing == "open_water"
+    h₀ = Float64(something(lead_closing_thickness, 0.5))
+    frazil_heat = Field{Center, Center, Nothing}(child.grid)   # filled from the interface (add_frazil_copy!, below)
+    sea_ice = with_open_water_lead_closing(sea_ice, h₀, frazil_heat)
+    @info "Lead closing: Hibler's, by open-water (frazil) growth only, new ice $h₀ m thick"
+elseif !isnothing(lead_closing_thickness)
     sea_ice = with_lead_closing_thickness(sea_ice, lead_closing_thickness)
-    @info "Lead closing: new ice $(lead_closing_thickness) m thick (consolidation thickness unchanged)"
+    @info "Lead closing: ClimaSeaIce's rule with new ice $(lead_closing_thickness) m thick (consolidation thickness unchanged)"
 end
 
 # nested_sea_ice_simulation sets the GLORYS NaN (land, open water) to zero. Also make the concentration lie in
@@ -299,6 +364,35 @@ end
 jra55 = (; dataset = MultiYearJRA55(), start_date, end_date = end_date + Day(1))   # atmosphere_forcing == "jra55"
 
 atmosphere    = JRA55PrescribedAtmosphere(arch; jra55..., dir_kw...)
+
+# [atmosphere] wind_dir (config.jl): the 10 m winds from JRA55-do files with ERA5's winds in them
+# (forcing/era5_winds_as_jra55.jl), everything else from JRA55-do. The same reader and time series settings as
+# JRA55PrescribedAtmosphere; checked first, so a missing file is never downloaded from JRA55-do into wind_dir.
+wind_dir = atmosphere_wind_dir()
+if !isempty(wind_dir)
+    wind_metadata(name) = NumericalEarth.DataWrangling.Metadata(name; jra55..., dir = wind_dir, region = nothing)
+    wind_paths(name) = (p = NumericalEarth.DataWrangling.metadata_path(wind_metadata(name)); p isa AbstractString ? [p] : unique(p))
+    for name in (:eastward_velocity, :northward_velocity), path in wind_paths(name)
+        isfile(path) || error("[atmosphere] wind_dir: no $path; write it with forcing/era5_winds_as_jra55.jl $config_file")
+        NumericalEarth.DataWrangling.NCDatasets.Dataset(path) do ds
+            get(ds.attrib, "panarctic_winds", "") == "ERA5" ||
+                error("[atmosphere] wind_dir: $path was not written by forcing/era5_winds_as_jra55.jl")
+            from, to = DateTime(ds.attrib["panarctic_winds_from"]), DateTime(ds.attrib["panarctic_winds_to"])
+            year = parse(Int, split(basename(path), "_gr_")[2][1:4])   # e.g. uas_…_gr_200501010000-200512312100.nc
+            run_from = max(start_date, DateTime(year, 1, 1))
+            run_to   = min(end_date + Day(1), DateTime(year, 12, 31, 21))
+            (from <= run_from && run_to <= to) ||
+                error("[atmosphere] wind_dir: $path has ERA5 winds from $from to $to, the run needs $run_from to $run_to; rerun forcing/era5_winds_as_jra55.jl $config_file")
+        end
+    end
+    wind_kw = (; time_indexing = Oceananigans.OutputReaders.Cyclical(), time_indices_in_memory = 10)   # as JRA55PrescribedAtmosphere
+    atmosphere.velocities = (; u = FieldTimeSeries(wind_metadata(:eastward_velocity), arch; wind_kw...),
+                               v = FieldTimeSeries(wind_metadata(:northward_velocity), arch; wind_kw...))
+    Oceananigans.TimeSteppers.update_state!(atmosphere)
+    @info "Atmosphere: 10 m winds from $wind_dir (ERA5 north of 43°N), the rest from JRA55-do"
+else
+    @info "Atmosphere: JRA55-do, its own winds"
+end
 # The CCSM3 albedo needs the exposed surface temperature: the snow's top surface (also the ice's where there is no snow).
 # With snow, the ice's top_surface_temperature is the snow–ice interface (as in NumericalEarth's one_degree_simulation).
 exposed_surface_temperature = isnothing(sea_ice.model.snow_thermodynamics) ?
@@ -324,11 +418,22 @@ land          = get(get(config, "test", Dict{String, Any}()), "land", true) ?
 #   [sea_ice] air_ice_fluxes = "core"         over sea ice: constant transfer coefficients for momentum, heat and vapour,
 #   [sea_ice] air_ice_transfer_coefficient    1.63e-3 by default (CORE/CICE; NEMO 3.6's sbcblk_core has 1.4e-3, as LIM2)
 # Heat and vapour coefficients change too, not only the drag.
+#   [sea_ice] air_ice_momentum_transfer_coefficient   optional: the momentum (drag) coefficient alone, for sensitivity
+#                                             tests of the wind stress on the ice; default air_ice_transfer_coefficient
+#   [sea_ice] air_ice_fluxes = "roughness"    over sea ice: similarity theory with NumericalEarth's sea-ice stability
+#   [sea_ice] air_ice_roughness               functions (SHEBA stable, Paulson unstable) and a fixed momentum roughness
+#                                             length, 5e-4 m by default (CICE's iceruf): the drag is CORE's 1.63e-3 in
+#                                             neutral air at 10 m and falls in stable air (cold ice under warmer air,
+#                                             autumn and winter). The default "similarity" uses the ocean's Charnock
+#                                             roughness over the ice too. Heat and vapour: the default scalar roughness.
 air_sea_fluxes = get(ocean_settings, "air_sea_fluxes", "similarity")
 air_ice_fluxes = get(sea_ice_settings, "air_ice_fluxes", "similarity")
 air_sea_fluxes in ("similarity", "core") || error("[ocean] air_sea_fluxes must be \"similarity\" or \"core\", not \"$air_sea_fluxes\"")
-air_ice_fluxes in ("similarity", "core") || error("[sea_ice] air_ice_fluxes must be \"similarity\" or \"core\", not \"$air_ice_fluxes\"")
+air_ice_fluxes in ("similarity", "core", "roughness") ||
+    error("[sea_ice] air_ice_fluxes must be \"similarity\", \"core\" or \"roughness\", not \"$air_ice_fluxes\"")
 air_ice_transfer_coefficient = Float64(get(sea_ice_settings, "air_ice_transfer_coefficient", 1.63e-3))
+air_ice_momentum_coefficient = Float64(get(sea_ice_settings, "air_ice_momentum_transfer_coefficient", air_ice_transfer_coefficient))
+air_ice_roughness = Float64(get(sea_ice_settings, "air_ice_roughness", 5e-4))
 
 interface_kw = (;)   # the flux formulations for EarthSystemModel; empty: NumericalEarth's defaults
 ice_ocean_heat_flux == "lim2" && (interface_kw = merge(interface_kw, (; sea_ice_ocean_heat_flux = lim2_heat_flux(sea_ice, child))))
@@ -340,17 +445,29 @@ if air_sea_fluxes == "core"
 end
 if air_ice_fluxes == "core"
     core_ice_fluxes = CoefficientBasedFluxes(eltype(child.grid);
-                                             transfer_coefficients = ntuple(_ -> air_ice_transfer_coefficient, 3))
+                                             transfer_coefficients = (air_ice_momentum_coefficient,     # momentum
+                                                                      air_ice_transfer_coefficient,     # heat
+                                                                      air_ice_transfer_coefficient))    # vapour
     interface_kw = merge(interface_kw, (; atmosphere_sea_ice_fluxes = core_ice_fluxes))
 end
+if air_ice_fluxes == "roughness"
+    ice_flux_FT = eltype(child.grid)
+    roughness_ice_fluxes = SimilarityTheoryFluxes(ice_flux_FT; stability_functions = atmosphere_sea_ice_stability_functions(ice_flux_FT),
+                                                  momentum_roughness_length = air_ice_roughness)
+    interface_kw = merge(interface_kw, (; atmosphere_sea_ice_fluxes = roughness_ice_fluxes))
+end
 @info "Air–sea fluxes: $air_sea_fluxes; air–ice fluxes: $air_ice_fluxes" *
-      (air_ice_fluxes == "core" ? " (transfer coefficient $air_ice_transfer_coefficient)" : "")
+      (air_ice_fluxes == "core" ? " (transfer coefficients: momentum $air_ice_momentum_coefficient, " *
+                                  "heat and vapour $air_ice_transfer_coefficient)" :
+       air_ice_fluxes == "roughness" ? " (momentum roughness length $air_ice_roughness m, sea-ice stability functions)" : "")
 
 coupled_model = EarthSystemModel(; ocean, sea_ice, land, atmosphere, radiation, interface_kw...)
 
 # ## Simulation
 
 simulation = Simulation(coupled_model; Δt, stop_time)
+
+lead_closing == "open_water" && add_frazil_copy!(simulation, coupled_model, frazil_heat)
 
 wall_time = Ref(time_ns())
 
@@ -471,6 +588,15 @@ restart && CUDA.@allowscalar set!(simulation; checkpoint = :latest)
 if get(output, "sea_ice_budget", false)
     include("sea_ice_budget.jl")
     add_sea_ice_budget!(simulation, sea_ice, output_dir; restart)
+end
+
+# The sea ice's energy budget, every time step ([output] sea_ice_energetics = true, sea_ice_energetics_online.jl):
+# each force's work on the ice as the model computes it, averaged like the other output, to
+# arctic_sea_ice_energetics.jld2 (analysis/sea_ice_energetics_online.jl). A diagnostic: the run itself is unchanged.
+if get(output, "sea_ice_energetics", false)
+    include("sea_ice_energetics_online.jl")
+    add_sea_ice_energetics!(simulation, sea_ice, child, sea_ice_energetics_output_file;
+                            average_hours = output["average_hours"], restart)
 end
 
 # [test] halo_steps = N: save every field, halos included, after the first N steps and stop (halos_test.jl)
