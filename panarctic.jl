@@ -106,6 +106,20 @@ net_inflow_depth_exponent = get(bc, "net_inflow_depth_exponent", 0)
                                         isnothing(net_inflow) ? "free (Flather only)" :
                                         "$(net_inflow / 1e6) Sv, pin ∝ H^$net_inflow_depth_exponent")
 
+# The barotropic substeps (patch 336). SplitExplicitFreeSurface(grid; cfl, fixed_Δt) counts them from this rank's own
+# smallest spacing (Oceananigans 0.118.3 does not reduce it over the ranks), so on a split grid the ranks could take
+# different counts, averaging weights and extended x halos (Hx = substeps + 2). Here every rank takes the largest
+# count, computed exactly as Oceananigans does (N = ceil(2Δt / Δt_barotropic), before the averaging weights are
+# trimmed): on one GPU the free surface is the same as before. Not NumericalEarth's default_free_surface(::DistributedGrid):
+# it reduces length(averaging_weights), the trimmed count (~0.7 N: 42 → 30), and rebuilding from that runs fewer
+# substeps than one GPU (30 → 21; Oceananigans #4348).
+barotropic_Δt = Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces.FixedTimeStepSize(grid; cfl = 0.7).Δt_barotropic
+local_barotropic_substeps = ceil(Int, 2 * Δt / barotropic_Δt)
+barotropic_substeps = all_reduce(max, local_barotropic_substeps, arch)
+@info "Barotropic substeps from the CFL: $(all_reduce(min, local_barotropic_substeps, arch)) to $barotropic_substeps over the " *
+      "ranks (Δt_barotropic $(all_reduce(min, barotropic_Δt, arch)) to $(all_reduce(max, barotropic_Δt, arch)) s); every rank takes $barotropic_substeps"
+panarctic_free_surface = SplitExplicitFreeSurface(grid; substeps = barotropic_substeps)
+
 ocean = nested_ocean_simulation(grid, dataset;
                                 dates = (start_date, end_date),
                                 dir_kw...,
@@ -115,12 +129,23 @@ ocean = nested_ocean_simulation(grid, dataset;
                                 tracer_scheme = TracerReservoir(inflow_length_scale = bc["tracer_inflow_km"] * kilometers),
                                 relaxation_rate = bc["relaxation_hours"] > 0 ? 1 / (bc["relaxation_hours"] * hours) : nothing,
                                 net_inflow, net_inflow_depth_exponent,
-                                free_surface = SplitExplicitFreeSurface(grid; cfl = 0.7, fixed_Δt = Δt),
+                                free_surface = panarctic_free_surface,
                                 momentum_advection = WENOVectorInvariant(; order=5, time_discretization),
                                 tracer_advection = WENO(; order=7, time_discretization, minimum_buffer_upwind_order=1),
                                 closure)
 
 child = ocean.model.child   # the regional ocean model; ocean.model also holds the GLORYS parent
+
+# The free surface as built (patch 336): executed substeps (after trimming), halo strategy, the free-surface grid's halos,
+# substeps between halo exchanges, and the barotropic kernels' range. Numbers as min to max over the ranks (rank 0 prints).
+let fs = child.free_surface, fs_grid = child.free_surface.displacement.grid
+    executed = length(fs.substepping.averaging_weights)
+    Hx, Hy, _ = Oceananigans.Grids.halo_size(fs_grid)
+    interval = Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces.halo_exchange_interval(fs, fs_grid, executed)
+    span(v) = "$(all_reduce(min, v, arch)) to $(all_reduce(max, v, arch))"
+    @info "Free surface: $(typeof(fs).parameters[1]), $(summary(fs.substepping)); executed substeps $(span(executed)), " *
+          "halos (x $(span(Hx)), y $(span(Hy))), exchange every $(span(interval)) substeps; rank 0 kernels $(fs.kernel_parameters)"
+end
 # [test] log_net_inflow = true: log the net-inflow pin's sums each time the boundary bands are sampled (net_inflow_log.jl,
 # patch 334; the override stays in a session server: restart it afterwards)
 get(get(config, "test", Dict{String, Any}()), "log_net_inflow", false) &&

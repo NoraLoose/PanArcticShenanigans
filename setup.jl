@@ -17,8 +17,6 @@ Base.include(Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeS
              joinpath(@__DIR__, "distributed_net_inflow_pin.jl"))   # the volume control's pin on a split grid (Oceananigans)
 Base.include(Oceananigans.Models.HydrostaticFreeSurfaceModels,
              joinpath(@__DIR__, "distributed_open_boundary_columns.jl"))   # open-side boundary columns at the seams (Oceananigans)
-Base.include(Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces,
-             joinpath(@__DIR__, "oceananigans_extended_halos_connected_only.jl"))   # barotropic substeps off the open sides (Oceananigans #6691)
 
 # Several GPUs (or CPUs): [parallel] partition = [Px, Py] splits the grid into Px × Py pieces, one per MPI rank, when
 # launched on Px × Py ranks (e.g. oceananigans-hpc's tools/run_local.sh --gpus 4). Started as a single process (the
