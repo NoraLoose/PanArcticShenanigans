@@ -527,6 +527,25 @@ ocean_outputs   = (; T = child.tracers.T, S = child.tracers.S, u, v, η)
 sea_ice_outputs = (; h = sea_ice.model.ice_thickness, ℵ = sea_ice.model.ice_concentration,
                      uᵢ = sea_ice.model.velocities.u, vᵢ = sea_ice.model.velocities.v)
 
+# [output] sea_ice_growth_fields = true (patch 344): the terms of the ice's thermodynamic growth, averaged like the rest
+# of arctic_sea_ice.jld2, for the growth question (G) — where the volume is made or melted, and with what heat:
+#   growth     ρᵢ⁻¹ × ClimaSeaIce's mass_fluxes.thermodynamics.ice: volume made (+) or melted (−) per area, m/s (the
+#              sea_ice_volume_budget.csv "thermodynamics" column, cell by cell)
+#   Q_top      the heat flux at the ice's top surface (ClimaSeaIce external_heat_fluxes.top), W/m²
+#   Q_bottom   the heat flux at the ice's base, from the ocean (external_heat_fluxes.bottom: interface + frazil), W/m²
+#   Q_frazil   the frazil (open-water freezing) heat flux at the ocean's surface (NumericalEarth frazil_heat_flux), W/m²
+#   Q_interface the ice–ocean interface heat flux under the ice (three-equation or LIM2's bulk), W/m²
+# Signs as the libraries define them; the analysis reads them against the growth (frazil part ≈ Q_frazil / (ρᵢ L)).
+if get(output, "sea_ice_growth_fields", false)
+    sea_ice_outputs = merge(sea_ice_outputs,   # ρᵢ is a Field in ClimaSeaIce 0.7.4: the quotient is computed on output
+                            (; growth      = sea_ice.model.mass_fluxes.thermodynamics.ice / sea_ice.model.sea_ice_density,
+                               Q_top       = sea_ice.model.external_heat_fluxes.top,
+                               Q_bottom    = sea_ice.model.external_heat_fluxes.bottom,
+                               Q_frazil    = NumericalEarth.Diagnostics.frazil_heat_flux(coupled_model),
+                               Q_interface = coupled_model.interfaces.sea_ice_ocean_interface.fluxes.interface_heat))
+    @info "Sea-ice output: growth terms too (growth, Q_top, Q_bottom, Q_frazil, Q_interface; [output] sea_ice_growth_fields)"
+end
+
 # Attached to the coupled simulation, whose run loop accumulates the averages every time step.
 # On a restart, append to the existing files instead of overwriting them.
 simulation.output_writers[:ocean] = JLD2Writer(child, ocean_outputs;
